@@ -1,0 +1,164 @@
+export type RepoContextConfig = {
+  schemaVersion: 1
+  mapPath: string
+  workspace: {
+    roots: string[]
+    localPackagePrefixes: string[]
+    nativeBoundaries: Array<{ path: string; manifest: string }>
+  }
+  markers: { prefix: string }
+  source: { ignoredPaths: string[] }
+  commands: {
+    mapInspect: string
+    mapCheck: string
+    fallbackSearchRoots: string[]
+    fallbackTest: string | null
+    testsByDomain: Record<string, string[]>
+    verificationRules: Array<{
+      domains?: string[]
+      files?: string[]
+      filePrefixes?: string[]
+      commands: string[]
+    }>
+  }
+  benchmark: {
+    artifactDirectory: string
+    baselinePath: string | null
+    scenarios: Array<{ id: string; query: string; browse: string }>
+  }
+}
+
+export type RepoContext = {
+  rootDirectory: string
+  config: RepoContextConfig
+  configPath: string
+}
+
+export type RepoLandmark = { path: string; role: string; flows: string[] }
+export type RepoDomain = {
+  id: string
+  boundary: string
+  description: string
+  dependsOn: string[]
+  landmarks: RepoLandmark[]
+}
+export type RepoConcept = {
+  id: string
+  aliases?: string[]
+  description: string
+  domains: string[]
+  entryPoints?: string[]
+  contracts?: string[]
+  flows?: string[]
+  tests?: string[]
+}
+export type RepoMap = { version: 1; domains: RepoDomain[]; concepts?: RepoConcept[] }
+export type RepoMapIssue = { code: string; message: string; path?: string }
+export type WorkspaceBoundary = {
+  path: string
+  packageName?: string
+  localDependencyNames?: string[]
+}
+export type RepoMapDomainInspection = {
+  domain: { id: string; boundary: string; description: string }
+  confidence: 'verified' | 'stale' | 'advisory'
+  evidence: {
+    boundary: { registered: boolean; source: string }
+    dependencies: {
+      source: 'workspace-manifest' | 'declared-only'
+      declared: string[]
+      discovered: string[] | null
+      unresolved: Array<{ packageName: string; boundary: string | null; domain: string | null }>
+      missingFromMap: string[]
+      staleInMap: string[]
+    }
+    landmarks: Array<RepoLandmark & {
+      exists: boolean
+      valid: boolean
+      missingMarkers: string[]
+    }>
+  }
+  suggestedDependsOn: string[] | null
+  issues: RepoMapIssue[]
+}
+export type RepoMapInspection = {
+  ok: boolean
+  manifest: string
+  domains: number
+  workspaceBoundaries: number
+  coveredBoundaries: number
+  boundaryCoveragePercent: number
+  dependencies: number
+  concepts: number
+  landmarks: number
+  validLandmarks: number
+  landmarkValidityPercent: number
+  lookup: {
+    strategy: string
+    samples: unknown[]
+    taggedMedianMs: number
+    taggedP95Ms: number
+    plainMedianMs: number
+    plainP95Ms: number
+    medianCandidateReductionPercent: number
+  }
+  checkDurationMs: number
+  issues: RepoMapIssue[]
+}
+export type DiscoveryConfidence = 'verified' | 'advisory' | 'stale' | 'unknown'
+export type RepositoryDiscoveryResult = {
+  schemaVersion: 1
+  command: 'where' | 'impact' | 'test affected'
+  subject: string
+  source: { commit: string | null; dirty: boolean; dirtyFingerprint: string }
+  confidence: DiscoveryConfidence
+  summary: string
+  relevantPaths?: string[]
+  concept?: RepoConcept
+  suggestions?: Array<{ id: string; description: string }>
+  inputs?: { changed: boolean; domain: string | null; files: string[] }
+  direct?: Array<{ id: string; path: string; reason: { kind: 'direct' | 'dependent'; via: string | null } }>
+  affected?: Array<{ id: string; path: string; reason: { kind: 'direct' | 'dependent'; via: string | null } }>
+  unknownFiles?: string[]
+  generatedArtifacts?: string[]
+  tests?: { commands: string[]; rationale: string }
+  evidence: unknown[]
+  nextActions: Array<{ command: string; reason: string }>
+  truncated: boolean
+}
+
+export class RepoContextError extends Error {
+  code: string
+  data?: unknown
+}
+export const defaultConfig: Readonly<RepoContextConfig>
+export function loadRepoContext(rootDirectory: string, options?: { configPath?: string }): Promise<RepoContext>
+export function readRepoMap(context: RepoContext): Promise<RepoMap>
+export function repoMapDomainSuggestions(context: RepoContext): Promise<Array<{ value: string; description: string }>>
+export function discoverWorkspaceBoundaries(context: RepoContext): Promise<WorkspaceBoundary[]>
+export function inspectRepoMapDomain(context: RepoContext, domainId: string): Promise<RepoMapDomainInspection>
+export function inspectRepoMap(context: RepoContext): Promise<RepoMapInspection>
+export function repositorySourceState(context: RepoContext): Promise<any>
+export function repoConceptSuggestions(context: RepoContext): Promise<Array<{ value: string; description: string }>>
+export function whereRepositoryConcept(context: RepoContext, value: string): Promise<RepositoryDiscoveryResult>
+export function impactRepository(context: RepoContext, options?: {
+  changed?: boolean
+  domainId?: string
+  files?: string[]
+  limit?: number
+  command?: 'impact' | 'test affected'
+}): Promise<RepositoryDiscoveryResult>
+export function compactDiscoveryResult(result: RepositoryDiscoveryResult): Record<string, unknown>
+export function formatDiscoveryResult(result: RepositoryDiscoveryResult): string
+export const tokenEstimator: 'utf8-bytes-divided-by-4-v1'
+export function estimateTextTokens(value: string): number
+export function jsonWithTokenEstimate(value: Record<string, unknown>, spacing?: number): string
+export function benchmarkRepositoryQueries(context: RepoContext, options?: {
+  runs?: number
+  warmup?: number
+  recordBaseline?: boolean
+}): Promise<any>
+export function runCli(
+  args: string[],
+  io?: { stdout: { write(value: string): unknown }; stderr: { write(value: string): unknown } },
+): Promise<number>

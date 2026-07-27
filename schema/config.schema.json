@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://repo-context.dev/schema/config.schema.json",
+  "title": "repo-context configuration",
+  "type": "object",
+  "required": ["schemaVersion"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "mapPath": { "type": "string" },
+    "workspace": {
+      "type": "object",
+      "properties": {
+        "roots": { "type": "array", "items": { "type": "string" } },
+        "localPackagePrefixes": { "type": "array", "items": { "type": "string" } },
+        "nativeBoundaries": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["path", "manifest"],
+            "properties": {
+              "path": { "type": "string" },
+              "manifest": { "type": "string" }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "markers": {
+      "type": "object",
+      "properties": { "prefix": { "type": "string" } },
+      "additionalProperties": false
+    },
+    "source": {
+      "type": "object",
+      "properties": {
+        "ignoredPaths": { "type": "array", "items": { "type": "string" } }
+      },
+      "additionalProperties": false
+    },
+    "commands": { "type": "object" },
+    "benchmark": { "type": "object" }
+  },
+  "additionalProperties": false
+}

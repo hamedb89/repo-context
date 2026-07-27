@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://repo-context.dev/schema/repo-map.schema.json",
+  "title": "repo-context repository map",
+  "type": "object",
+  "required": ["version", "domains"],
+  "properties": {
+    "version": { "const": 1 },
+    "domains": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "boundary", "description", "dependsOn", "landmarks"],
+        "properties": {
+          "id": { "type": "string" },
+          "boundary": { "type": "string" },
+          "description": { "type": "string" },
+          "dependsOn": { "type": "array", "items": { "type": "string" } },
+          "landmarks": { "type": "array" }
+        }
+      }
+    },
+    "concepts": { "type": "array" }
+  }
+}

@@ -1,0 +1,191 @@
+import { resolve } from 'node:path'
+
+import { benchmarkRepositoryQueries } from './benchmark.js'
+import { loadRepoContext } from './config.js'
+import { RepoContextError } from './errors.js'
+import { jsonWithTokenEstimate } from './output.js'
+import {
+  compactDiscoveryResult,
+  formatDiscoveryResult,
+  impactRepository,
+  whereRepositoryConcept,
+} from './repo-discovery.js'
+import { inspectRepoMap, inspectRepoMapDomain } from './repo-map.js'
+
+const valueAfter = (args, name) => {
+  const index = args.indexOf(name)
+  return index === -1 ? undefined : args[index + 1]
+}
+
+const positiveInteger = (value, name, fallback) => {
+  if (value === undefined) return fallback
+  const parsed = Number(value)
+  if (!Number.isInteger(parsed) || parsed < 1) {
+    throw new RepoContextError(`${name} must be a positive integer.`, {
+      code: 'ARGUMENT_INVALID',
+    })
+  }
+  return parsed
+}
+
+const positionalArgs = (args, valuedOptions) => {
+  const values = []
+  for (let index = 0; index < args.length; index += 1) {
+    const value = args[index]
+    if (valuedOptions.has(value)) {
+      index += 1
+      continue
+    }
+    if (!value.startsWith('--')) values.push(value)
+  }
+  return values
+}
+
+const help = `repo-context
+
+Usage:
+  repo-context where <concept> [--summary] [--json]
+  repo-context impact <files...> [--changed] [--domain <id>] [--limit <count>]
+  repo-context test affected <files...> [--changed] [--domain <id>]
+  repo-context map inspect <domain> [--json]
+  repo-context map check [--json]
+  repo-context bench [--runs <count>] [--warmup <count>] [--record-baseline]
+
+Global options:
+  --root <path>      Repository root (defaults to the current directory)
+  --config <path>    Configuration path, relative to the repository root
+  --json             Emit structured JSON
+  --summary          Emit compact JSON with a directional token estimate
+`
+
+export const runCli = async (
+  args,
+  io = { stdout: process.stdout, stderr: process.stderr },
+) => {
+  try {
+    if (args.length === 0 || args.includes('--help') || args.includes('-h')) {
+      io.stdout.write(help)
+      return 0
+    }
+    const rootDirectory = resolve(valueAfter(args, '--root') ?? process.cwd())
+    const context = await loadRepoContext(rootDirectory, {
+      configPath: valueAfter(args, '--config'),
+    })
+    const json = args.includes('--json')
+    const summary = args.includes('--summary')
+    const commandArgs = args.filter((value, index) => {
+      const previous = args[index - 1]
+      return value !== '--json'
+        && value !== '--summary'
+        && value !== '--no-input'
+        && value !== '--root'
+        && value !== '--config'
+        && previous !== '--root'
+        && previous !== '--config'
+    })
+    let command
+    let data
+    let text
+    let estimate = false
+    if (commandArgs[0] === 'where') {
+      const concept = commandArgs[1]
+      if (!concept) {
+        throw new RepoContextError('where requires a concept.', {
+          code: 'ARGUMENT_REQUIRED',
+        })
+      }
+      command = 'where'
+      const result = await whereRepositoryConcept(context, concept)
+      data = summary ? compactDiscoveryResult(result) : result
+      text = formatDiscoveryResult(result)
+      estimate = true
+    } else if (commandArgs[0] === 'impact') {
+      command = 'impact'
+      const files = positionalArgs(commandArgs.slice(1), new Set(['--domain', '--limit']))
+      const changed = commandArgs.includes('--changed')
+      const domainId = valueAfter(commandArgs, '--domain')
+      if (!changed && !domainId && files.length === 0) {
+        throw new RepoContextError('impact requires files, --changed, or --domain.', {
+          code: 'ARGUMENT_REQUIRED',
+        })
+      }
+      const result = await impactRepository(context, {
+        changed,
+        domainId,
+        files,
+        limit: positiveInteger(valueAfter(commandArgs, '--limit'), '--limit', 80),
+      })
+      data = summary ? compactDiscoveryResult(result) : result
+      text = formatDiscoveryResult(result)
+      estimate = true
+    } else if (commandArgs[0] === 'test' && commandArgs[1] === 'affected') {
+      command = 'test affected'
+      const files = positionalArgs(commandArgs.slice(2), new Set(['--domain', '--limit']))
+      const domainId = valueAfter(commandArgs, '--domain')
+      const changed = commandArgs.includes('--changed')
+        || (files.length === 0 && !domainId)
+      const result = await impactRepository(context, {
+        command,
+        changed,
+        domainId,
+        files,
+        limit: positiveInteger(valueAfter(commandArgs, '--limit'), '--limit', 80),
+      })
+      data = summary ? compactDiscoveryResult(result) : result
+      text = formatDiscoveryResult(result)
+      estimate = true
+    } else if (commandArgs[0] === 'map' && commandArgs[1] === 'inspect') {
+      command = 'map inspect'
+      if (!commandArgs[2]) {
+        throw new RepoContextError('map inspect requires a domain.', {
+          code: 'ARGUMENT_REQUIRED',
+        })
+      }
+      data = await inspectRepoMapDomain(context, commandArgs[2])
+      text = `${data.confidence.toUpperCase()}: ${data.domain.id}`
+    } else if (commandArgs[0] === 'map' && commandArgs[1] === 'check') {
+      command = 'map check'
+      data = await inspectRepoMap(context)
+      text = data.ok
+        ? `Repository map valid: ${data.domains} domains, ${data.landmarks} landmarks.`
+        : `Repository map invalid: ${data.issues.length} issue(s).`
+    } else if (commandArgs[0] === 'bench') {
+      command = 'bench'
+      data = await benchmarkRepositoryQueries(context, {
+        runs: positiveInteger(valueAfter(commandArgs, '--runs'), '--runs', 8),
+        warmup: positiveInteger(valueAfter(commandArgs, '--warmup'), '--warmup', 2),
+        recordBaseline: commandArgs.includes('--record-baseline'),
+      })
+      text = `Repository query benchmark complete: ${data.totals.estimatedTokensSaved} estimated tokens saved.`
+    } else {
+      throw new RepoContextError(`Unknown command "${commandArgs.join(' ')}".`, {
+        code: 'COMMAND_UNKNOWN',
+      })
+    }
+    if (json || summary) {
+      const envelope = { ok: true, command, data }
+      io.stdout.write(`${estimate
+        ? jsonWithTokenEstimate(envelope, summary ? undefined : 2)
+        : JSON.stringify(envelope, null, summary ? undefined : 2)}\n`)
+    } else {
+      io.stdout.write(`${text}\n`)
+    }
+    return 0
+  } catch (error) {
+    const normalized = error instanceof RepoContextError
+      ? error
+      : new RepoContextError(
+        error instanceof Error ? error.message : String(error),
+        { code: 'UNEXPECTED_ERROR' },
+      )
+    io.stderr.write(`${JSON.stringify({
+      ok: false,
+      error: {
+        code: normalized.code,
+        message: normalized.message,
+        ...(normalized.data === undefined ? {} : { data: normalized.data }),
+      },
+    }, null, 2)}\n`)
+    return 1
+  }
+}

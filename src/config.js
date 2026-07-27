@@ -1,0 +1,66 @@
+import { readFile } from 'node:fs/promises'
+import { isAbsolute, resolve } from 'node:path'
+
+import { RepoContextError } from './errors.js'
+
+export const defaultConfig = Object.freeze({
+  schemaVersion: 1,
+  mapPath: 'docs/architecture/repo-map.json',
+  workspace: {
+    roots: ['apps', 'packages'],
+    localPackagePrefixes: [],
+    nativeBoundaries: [{ path: 'apps/ios', manifest: 'project.yml' }],
+  },
+  markers: { prefix: 'repo' },
+  source: { ignoredPaths: [] },
+  commands: {
+    mapInspect: 'repo-context map inspect {domain} --json',
+    mapCheck: 'repo-context map check --json',
+    fallbackSearchRoots: ['apps', 'packages', 'docs'],
+    fallbackTest: null,
+    testsByDomain: {},
+    verificationRules: [],
+  },
+  benchmark: {
+    artifactDirectory: '.repo-context/benchmarks',
+    baselinePath: null,
+    scenarios: [],
+  },
+})
+
+const merge = (base, override) => ({
+  ...base,
+  ...override,
+  workspace: { ...base.workspace, ...override.workspace },
+  markers: { ...base.markers, ...override.markers },
+  source: { ...base.source, ...override.source },
+  commands: { ...base.commands, ...override.commands },
+  benchmark: { ...base.benchmark, ...override.benchmark },
+})
+
+export const loadRepoContext = async (rootDirectory, options = {}) => {
+  const absoluteRoot = resolve(rootDirectory)
+  const requested = options.configPath ?? 'repo-context.json'
+  const configPath = isAbsolute(requested)
+    ? requested
+    : resolve(absoluteRoot, requested)
+  let override = {}
+  try {
+    override = JSON.parse(await readFile(configPath, 'utf8'))
+  } catch (error) {
+    if (options.configPath || error?.code !== 'ENOENT') {
+      throw new RepoContextError(`Unable to read repository context config at ${configPath}.`, {
+        code: 'CONFIG_INVALID',
+        data: { configPath, cause: error instanceof Error ? error.message : String(error) },
+      })
+    }
+  }
+  const config = merge(defaultConfig, override)
+  if (config.schemaVersion !== 1) {
+    throw new RepoContextError('Unsupported repository context configuration.', {
+      code: 'CONFIG_VERSION_UNSUPPORTED',
+      data: { expected: 1, actual: config.schemaVersion },
+    })
+  }
+  return { rootDirectory: absoluteRoot, config, configPath }
+}
