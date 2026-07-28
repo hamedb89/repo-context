@@ -8,7 +8,19 @@ export type RepoContextConfig = {
   }
   markers: { prefix: string }
   source: { ignoredPaths: string[] }
+  search: {
+    profiles: Record<string, {
+      roots?: string[]
+      ignoredPaths?: string[]
+      limit?: number
+    }>
+  }
+  usage: {
+    artifactPath: string
+    baselineProfile: string
+  }
   commands: {
+    runner: string
     mapInspect: string
     mapCheck: string
     fallbackSearchRoots: string[]
@@ -108,7 +120,7 @@ export type RepoMapInspection = {
 export type DiscoveryConfidence = 'verified' | 'advisory' | 'stale' | 'unknown'
 export type RepositoryDiscoveryResult = {
   schemaVersion: 1
-  command: 'where' | 'impact' | 'test affected'
+  command: 'where' | 'search' | 'inspect file' | 'impact' | 'test affected'
   subject: string
   source: { commit: string | null; dirty: boolean; dirtyFingerprint: string }
   confidence: DiscoveryConfidence
@@ -139,8 +151,15 @@ export function discoverWorkspaceBoundaries(context: RepoContext): Promise<Works
 export function inspectRepoMapDomain(context: RepoContext, domainId: string): Promise<RepoMapDomainInspection>
 export function inspectRepoMap(context: RepoContext): Promise<RepoMapInspection>
 export function repositorySourceState(context: RepoContext): Promise<any>
+export function orientRepository(context: RepoContext): Promise<any>
+export function agentInstructions(context: RepoContext): Promise<any>
 export function repoConceptSuggestions(context: RepoContext): Promise<Array<{ value: string; description: string }>>
 export function whereRepositoryConcept(context: RepoContext, value: string): Promise<RepositoryDiscoveryResult>
+export function searchRepository(context: RepoContext, query: string, options?: {
+  profile?: string
+  limit?: number
+}): Promise<RepositoryDiscoveryResult>
+export function inspectRepositoryFile(context: RepoContext, path: string): Promise<RepositoryDiscoveryResult>
 export function impactRepository(context: RepoContext, options?: {
   changed?: boolean
   domainId?: string
@@ -152,6 +171,8 @@ export function compactDiscoveryResult(result: RepositoryDiscoveryResult): Recor
 export function formatDiscoveryResult(result: RepositoryDiscoveryResult): string
 export const tokenEstimator: 'utf8-bytes-divided-by-4-v1'
 export function estimateTextTokens(value: string): number
+export function measureRepositorySavings(context: RepoContext, receipt: unknown): Promise<Record<string, unknown>>
+export function recordRepositorySavings(context: RepoContext, entry: unknown): Promise<string>
 export function jsonWithTokenEstimate(value: Record<string, unknown>, spacing?: number): string
 export function benchmarkRepositoryQueries(context: RepoContext, options?: {
   runs?: number

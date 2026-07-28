@@ -1,0 +1,46 @@
+{
+  "schemaVersion": 1,
+  "mapPath": "repo-map.json",
+  "workspace": {
+    "roots": [],
+    "localPackagePrefixes": [],
+    "nativeBoundaries": [
+      { "path": "src", "manifest": "index.js" }
+    ]
+  },
+  "markers": { "prefix": "repo" },
+  "source": {
+    "ignoredPaths": ["node_modules", "package-lock.json"]
+  },
+  "search": {
+    "profiles": {
+      "default": {
+        "roots": ["src", "test", "schema", "README.md"],
+        "ignoredPaths": [],
+        "limit": 40
+      },
+      "implementation": {
+        "roots": ["src", "test"],
+        "ignoredPaths": [],
+        "limit": 30
+      }
+    }
+  },
+  "usage": {
+    "artifactPath": ".repo-context/usage.jsonl",
+    "baselineProfile": "implementation"
+  },
+  "commands": {
+    "runner": "mise run",
+    "mapInspect": "repo-context map inspect {domain} --json",
+    "mapCheck": "repo-context map check --json",
+    "fallbackSearchRoots": ["src", "test", "schema"],
+    "fallbackTest": "{runner} test",
+    "testsByDomain": {
+      "core": ["{runner} test"]
+    },
+    "verificationRules": [
+      { "domains": ["core"], "commands": ["{runner} check"] }
+    ]
+  }
+}

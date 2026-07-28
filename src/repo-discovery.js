@@ -1,3 +1,7 @@
+// @repo:domain core
+// @repo:role discovery-engine
+// @repo:flow repository-discovery
+
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { access, readFile } from 'node:fs/promises'
@@ -5,7 +9,11 @@ import { isAbsolute, relative, resolve } from 'node:path'
 import { promisify } from 'node:util'
 
 import { RepoContextError } from './errors.js'
-import { inspectRepoMapDomain, readRepoMap } from './repo-map.js'
+import {
+  discoverWorkspaceBoundaries,
+  inspectRepoMapDomain,
+  readRepoMap,
+} from './repo-map.js'
 
 const execFileAsync = promisify(execFile)
 const normalizeConcept = (value) =>
@@ -74,11 +82,190 @@ const resultEnvelope = async (context, command, subject, payload) => ({
   ...payload,
 })
 
+export const orientRepository = async (context) => {
+  const [map, boundaries, source] = await Promise.all([
+    readRepoMap(context),
+    discoverWorkspaceBoundaries(context),
+    repositorySourceState(context),
+  ])
+  return {
+    schemaVersion: 1,
+    command: 'orient',
+    subject: 'repository',
+    source,
+    confidence: boundaries.length > 0 ? 'verified' : 'advisory',
+    summary: `${map.domains.length} mapped domain(s), ${boundaries.length} workspace boundary/boundaries.`,
+    workspace: {
+      roots: context.config.workspace.roots,
+      boundaries,
+    },
+    map: {
+      path: context.config.mapPath,
+      domains: map.domains.map(({ id, boundary, description }) => ({
+        id,
+        boundary,
+        description,
+      })),
+      concepts: (map.concepts ?? []).map(({ id, description }) => ({ id, description })),
+    },
+    capabilities: ['where', 'search', 'inspect file', 'impact', 'test affected', 'map inspect', 'map check'],
+    nextActions: [
+      { command: 'repo-context search <query> --json', reason: 'Find bounded source evidence.' },
+      { command: 'repo-context where <concept> --json', reason: 'Resolve a curated product concept.' },
+      { command: 'repo-context impact --changed --json', reason: 'Select affected domains and verification.' },
+    ],
+    evidence: [{ kind: 'repository-map', path: context.config.mapPath, exists: true }],
+    truncated: false,
+  }
+}
+
+export const agentInstructions = async (context) => {
+  const [map, source] = await Promise.all([
+    readRepoMap(context),
+    repositorySourceState(context),
+  ])
+  return {
+    schemaVersion: 1,
+    command: 'agent instructions',
+    subject: 'repository-agent',
+    source,
+    confidence: 'verified',
+    summary: `Use the repository map before broad exploration (${map.domains.length} mapped domain(s)).`,
+    map: {
+      path: context.config.mapPath,
+      domains: map.domains.length,
+      concepts: (map.concepts ?? []).length,
+    },
+    capabilities: ['where', 'search', 'inspect file', 'impact', 'test affected', 'map inspect', 'map check'],
+    workflow: {
+      knownConcept: 'repo-context where <concept> --summary --json',
+      unknownTerm: 'repo-context search <query> --json',
+      file: 'repo-context inspect file <path> --json',
+      changedFiles: 'repo-context impact --changed --summary --json',
+      verification: 'repo-context test affected --changed --summary --json',
+      domain: 'repo-context map inspect <domain> --json',
+    },
+    policy: [
+      'Start with a focused repository-context query; do not load the full map unless needed.',
+      'Treat command evidence as current only for the reported source commit and dirty fingerprint.',
+      'Use impact or test affected before selecting verification commands for a change.',
+    ],
+    evidence: [{ kind: 'repository-map', path: context.config.mapPath, exists: true }],
+    truncated: false,
+  }
+}
+
+const ensureWithinRepository = (context, candidate) => {
+  const normalized = isAbsolute(candidate)
+    ? relative(context.rootDirectory, candidate)
+    : candidate.replace(/^\.\//, '')
+  if (!normalized || normalized === '..' || normalized.startsWith('../') || isAbsolute(normalized)) {
+    throw new RepoContextError('File must be inside the repository root.', {
+      code: 'FILE_OUTSIDE_REPOSITORY',
+    })
+  }
+  return normalized
+}
+
+export const inspectRepositoryFile = async (context, candidate) => {
+  const path = ensureWithinRepository(context, candidate)
+  let source
+  try {
+    source = await readFile(resolve(context.rootDirectory, path), 'utf8')
+  } catch (error) {
+    throw new RepoContextError(`Unable to read repository file "${path}".`, {
+      code: 'FILE_NOT_FOUND',
+      data: { path, cause: error instanceof Error ? error.message : String(error) },
+    })
+  }
+  const map = await readRepoMap(context)
+  const domain = domainForFile(map.domains, path)
+  const landmarks = map.domains.flatMap((entry) => entry.landmarks
+    .filter((landmark) => landmark.path === path)
+    .map((landmark) => ({ domain: entry.id, role: landmark.role, flows: landmark.flows })))
+  const markers = [...source.matchAll(new RegExp(
+    `@${context.config.markers.prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}:(domain|role|flow)\\s+([^\\r\\n]+)`,
+    'g',
+  ))].map((match) => ({ kind: match[1], value: match[2].trim() }))
+  return resultEnvelope(context, 'inspect file', path, {
+    confidence: domain ? 'verified' : 'advisory',
+    summary: domain
+      ? `File belongs to the ${domain.id} domain.`
+      : 'File has no mapped domain boundary.',
+    file: { path, bytes: Buffer.byteLength(source, 'utf8'), lines: source.split(/\r?\n/).length },
+    domain: domain ? { id: domain.id, boundary: domain.boundary } : null,
+    landmarks,
+    markers,
+    evidence: [{ kind: 'file', path, exists: true }],
+    nextActions: domain
+      ? [{ command: renderCommand(context, context.config.commands.mapInspect, { domain: domain.id }), reason: 'Inspect mapped dependencies and landmarks.' }]
+      : [{ command: `repo-context search ${shellQuote(path)} --json`, reason: 'Find related bounded evidence.' }],
+    truncated: false,
+  })
+}
+
+export const searchRepository = async (context, query, options = {}) => {
+  const profileName = options.profile ?? 'default'
+  const profile = context.config.search.profiles[profileName]
+  if (!profile) {
+    throw new RepoContextError(`Unknown search profile "${profileName}".`, {
+      code: 'SEARCH_PROFILE_UNKNOWN',
+      data: { availableProfiles: Object.keys(context.config.search.profiles) },
+    })
+  }
+  const limit = options.limit ?? profile.limit
+  const ignoredPaths = [...new Set([
+    ...context.config.source.ignoredPaths,
+    ...(profile.ignoredPaths ?? []),
+  ])]
+  const args = [
+    '-n', '-i', '--no-heading', '--color', 'never', '--max-count', String(limit),
+    ...ignoredPaths.flatMap((path) => ['-g', `!${path}`, '-g', `!${path}/**`]),
+    '--', query, ...(profile.roots ?? context.config.commands.fallbackSearchRoots),
+  ]
+  let stdout = ''
+  try {
+    ({ stdout } = await execFileAsync('rg', args, {
+      cwd: context.rootDirectory,
+      maxBuffer: 20 * 1024 * 1024,
+    }))
+  } catch (error) {
+    if (error?.code === 1) stdout = error.stdout ?? ''
+    else {
+      throw new RepoContextError('Bounded search requires ripgrep (rg).', {
+        code: 'SEARCH_UNAVAILABLE',
+      })
+    }
+  }
+  const allMatches = stdout.split('\n').filter(Boolean).map((line) => {
+    const match = /^(.*?):(\d+):(.*)$/.exec(line)
+    return match
+      ? { path: match[1], line: Number(match[2]), text: match[3] }
+      : { path: line, line: null, text: '' }
+  })
+  const matches = allMatches.slice(0, limit)
+  return resultEnvelope(context, 'search', query, {
+    confidence: 'verified',
+    summary: `${matches.length} bounded match(es) in profile "${profileName}".`,
+    query: { value: query, profile: profileName, roots: profile.roots, ignoredPaths, limit },
+    matches,
+    evidence: matches.map(({ path, line }) => ({ kind: 'search-match', path, line })),
+    nextActions: matches.slice(0, 5).map(({ path }) => ({
+      command: `repo-context inspect file ${shellQuote(path)} --json`,
+      reason: 'Inspect a matching file in repository context.',
+    })),
+    truncated: allMatches.length > matches.length,
+  })
+}
+
 const renderTemplate = (template, values) =>
   Object.entries(values).reduce(
     (result, [key, value]) => result.replaceAll(`{${key}}`, value),
     template,
   )
+
+const renderCommand = (context, template, values = {}) =>
+  renderTemplate(template, { runner: context.config.commands.runner, ...values })
 
 export const repoConceptSuggestions = async (context) => {
   const manifest = await readRepoMap(context)
@@ -143,7 +330,7 @@ export const whereRepositoryConcept = async (context, value) => {
     relevantPaths,
     evidence,
     nextActions: concept.domains.map((domain) => ({
-      command: renderTemplate(context.config.commands.mapInspect, { domain }),
+      command: renderCommand(context, context.config.commands.mapInspect, { domain }),
       reason: `Verify the ${domain} domain before implementation.`,
     })),
     truncated: false,
@@ -262,8 +449,9 @@ export const impactRepository = async (context, options = {}) => {
       .map(({ id }) => id),
   )
   const testCommands = [...new Set(
-    [...testDomainIds].flatMap(
-      (id) => context.config.commands.testsByDomain[id] ?? [],
+    [...testDomainIds].flatMap((id) =>
+      (context.config.commands.testsByDomain[id] ?? [])
+        .map((command) => renderCommand(context, command)),
     ),
   )]
   if (
@@ -271,12 +459,12 @@ export const impactRepository = async (context, options = {}) => {
     && context.config.commands.fallbackTest
     && (normalizedFiles.length > 0 || directDomainIds.size > 0)
   ) {
-    testCommands.push(context.config.commands.fallbackTest)
+    testCommands.push(renderCommand(context, context.config.commands.fallbackTest))
   }
   const generatedArtifacts = [...new Set(
     context.config.commands.verificationRules
       .filter((rule) => matchesRule(rule, directDomainIds, normalizedFiles))
-      .flatMap((rule) => rule.commands),
+      .flatMap((rule) => rule.commands.map((command) => renderCommand(context, command))),
   )]
   const allCommands = [...new Set([...testCommands, ...generatedArtifacts])]
   const confidence = await discoveryConfidence(

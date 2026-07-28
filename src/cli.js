@@ -1,13 +1,22 @@
+// @repo:domain core
+// @repo:role application-entry
+// @repo:flow command-dispatch
+
 import { resolve } from 'node:path'
 
 import { benchmarkRepositoryQueries } from './benchmark.js'
 import { loadRepoContext } from './config.js'
 import { RepoContextError } from './errors.js'
 import { jsonWithTokenEstimate } from './output.js'
+import { measureRepositorySavings, recordRepositorySavings } from './usage.js'
 import {
   compactDiscoveryResult,
   formatDiscoveryResult,
+  agentInstructions,
   impactRepository,
+  inspectRepositoryFile,
+  orientRepository,
+  searchRepository,
   whereRepositoryConcept,
 } from './repo-discovery.js'
 import { inspectRepoMap, inspectRepoMapDomain } from './repo-map.js'
@@ -44,7 +53,11 @@ const positionalArgs = (args, valuedOptions) => {
 const help = `repo-context
 
 Usage:
+  repo-context orient [--json]
+  repo-context agent instructions [--json]
   repo-context where <concept> [--summary] [--json]
+  repo-context search <query> [--profile <name>] [--limit <count>] [--json]
+  repo-context inspect file <path> [--json]
   repo-context impact <files...> [--changed] [--domain <id>] [--limit <count>]
   repo-context test affected <files...> [--changed] [--domain <id>]
   repo-context map inspect <domain> [--json]
@@ -56,6 +69,8 @@ Global options:
   --config <path>    Configuration path, relative to the repository root
   --json             Emit structured JSON
   --summary          Emit compact JSON with a directional token estimate
+  --measure-savings  Compare the receipt with configured discovery-root context
+  --record-usage     Measure savings and append a local JSONL usage record
 `
 
 export const runCli = async (
@@ -73,10 +88,14 @@ export const runCli = async (
     })
     const json = args.includes('--json')
     const summary = args.includes('--summary')
+    const measureSavings = args.includes('--measure-savings') || args.includes('--record-usage')
+    const recordUsage = args.includes('--record-usage')
     const commandArgs = args.filter((value, index) => {
       const previous = args[index - 1]
       return value !== '--json'
         && value !== '--summary'
+        && value !== '--measure-savings'
+        && value !== '--record-usage'
         && value !== '--no-input'
         && value !== '--root'
         && value !== '--config'
@@ -87,7 +106,15 @@ export const runCli = async (
     let data
     let text
     let estimate = false
-    if (commandArgs[0] === 'where') {
+    if (commandArgs[0] === 'orient') {
+      command = 'orient'
+      data = await orientRepository(context)
+      text = `${data.confidence.toUpperCase()}: ${data.summary}`
+    } else if (commandArgs[0] === 'agent' && commandArgs[1] === 'instructions') {
+      command = 'agent instructions'
+      data = await agentInstructions(context)
+      text = `${data.confidence.toUpperCase()}: ${data.summary}`
+    } else if (commandArgs[0] === 'where') {
       const concept = commandArgs[1]
       if (!concept) {
         throw new RepoContextError('where requires a concept.', {
@@ -98,6 +125,30 @@ export const runCli = async (
       const result = await whereRepositoryConcept(context, concept)
       data = summary ? compactDiscoveryResult(result) : result
       text = formatDiscoveryResult(result)
+      estimate = true
+    } else if (commandArgs[0] === 'search') {
+      const query = commandArgs[1]
+      if (!query) {
+        throw new RepoContextError('search requires a query.', {
+          code: 'ARGUMENT_REQUIRED',
+        })
+      }
+      command = 'search'
+      data = await searchRepository(context, query, {
+        profile: valueAfter(commandArgs, '--profile'),
+        limit: positiveInteger(valueAfter(commandArgs, '--limit'), '--limit', undefined),
+      })
+      text = `${data.confidence.toUpperCase()}: ${data.summary}`
+      estimate = true
+    } else if (commandArgs[0] === 'inspect' && commandArgs[1] === 'file') {
+      if (!commandArgs[2]) {
+        throw new RepoContextError('inspect file requires a path.', {
+          code: 'ARGUMENT_REQUIRED',
+        })
+      }
+      command = 'inspect file'
+      data = await inspectRepositoryFile(context, commandArgs[2])
+      text = `${data.confidence.toUpperCase()}: ${data.summary}`
       estimate = true
     } else if (commandArgs[0] === 'impact') {
       command = 'impact'
@@ -163,7 +214,24 @@ export const runCli = async (
       })
     }
     if (json || summary) {
-      const envelope = { ok: true, command, data }
+      const envelope = {
+        schemaVersion: 1,
+        ok: true,
+        status: 'ok',
+        command,
+        data,
+      }
+      if (measureSavings) {
+        envelope.savingsEstimate = await measureRepositorySavings(context, envelope)
+        if (recordUsage) {
+          const artifactPath = await recordRepositorySavings(context, {
+            command,
+            source: data.source ?? null,
+            savingsEstimate: envelope.savingsEstimate,
+          })
+          envelope.savingsEstimate.artifactPath = artifactPath
+        }
+      }
       io.stdout.write(`${estimate
         ? jsonWithTokenEstimate(envelope, summary ? undefined : 2)
         : JSON.stringify(envelope, null, summary ? undefined : 2)}\n`)
@@ -179,7 +247,10 @@ export const runCli = async (
         { code: 'UNEXPECTED_ERROR' },
       )
     io.stderr.write(`${JSON.stringify({
+      schemaVersion: 1,
       ok: false,
+      status: 'error',
+      command: args.filter((value) => !value.startsWith('--')).slice(0, 2).join(' ') || null,
       error: {
         code: normalized.code,
         message: normalized.message,

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Repository Context"
+  short_description: "Orient agents in a mapped codebase"
+  default_prompt: "Use $repo-context to orient in this repository before exploring broadly."

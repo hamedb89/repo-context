@@ -13,7 +13,21 @@ export const defaultConfig = Object.freeze({
   },
   markers: { prefix: 'repo' },
   source: { ignoredPaths: [] },
+  search: {
+    profiles: {
+      default: {
+        roots: ['apps', 'packages', 'docs'],
+        ignoredPaths: [],
+        limit: 40,
+      },
+    },
+  },
+  usage: {
+    artifactPath: '.repo-context/usage.jsonl',
+    baselineProfile: 'default',
+  },
   commands: {
+    runner: 'npm',
     mapInspect: 'repo-context map inspect {domain} --json',
     mapCheck: 'repo-context map check --json',
     fallbackSearchRoots: ['apps', 'packages', 'docs'],
@@ -34,6 +48,12 @@ const merge = (base, override) => ({
   workspace: { ...base.workspace, ...override.workspace },
   markers: { ...base.markers, ...override.markers },
   source: { ...base.source, ...override.source },
+  search: {
+    ...base.search,
+    ...override.search,
+    profiles: { ...base.search.profiles, ...override.search?.profiles },
+  },
+  usage: { ...base.usage, ...override.usage },
   commands: { ...base.commands, ...override.commands },
   benchmark: { ...base.benchmark, ...override.benchmark },
 })

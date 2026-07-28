@@ -6,10 +6,15 @@ import { test } from 'node:test'
 
 import {
   compactDiscoveryResult,
+  agentInstructions,
   impactRepository,
+  inspectRepositoryFile,
   inspectRepoMapDomain,
   jsonWithTokenEstimate,
   loadRepoContext,
+  measureRepositorySavings,
+  orientRepository,
+  searchRepository,
   whereRepositoryConcept,
 } from '../src/index.js'
 
@@ -129,6 +134,17 @@ test('resolves concepts and emits compact receipts', async (t) => {
   ])
 })
 
+test('returns compact bootstrap instructions for consuming agent skills', async (t) => {
+  const root = await fixture()
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const context = await loadRepoContext(root)
+  const result = await agentInstructions(context)
+  assert.equal(result.command, 'agent instructions')
+  assert.equal(result.map.domains, 3)
+  assert.equal(result.workflow.knownConcept, 'repo-context where <concept> --summary --json')
+  assert.match(result.policy[0], /focused repository-context query/)
+})
+
 test('traces dependencies and selects configured verification commands', async (t) => {
   const root = await fixture()
   t.after(() => rm(root, { recursive: true, force: true }))
@@ -160,4 +176,23 @@ test('token estimate describes the serialized compact JSON', () => {
     parsed.usageEstimate.estimatedResponseTokens,
     Math.ceil(Buffer.byteLength(serialized, 'utf8') / 4),
   )
+})
+
+test('orients, searches, and inspects files with bounded receipts', async (t) => {
+  const root = await fixture()
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const context = await loadRepoContext(root)
+  const orientation = await orientRepository(context)
+  assert.equal(orientation.command, 'orient')
+  assert.equal(orientation.map.domains.length, 3)
+  const inspection = await inspectRepositoryFile(context, 'packages/api/src/app.ts')
+  assert.equal(inspection.command, 'inspect file')
+  assert.equal(inspection.domain.id, 'api')
+  const search = await searchRepository(context, 'ctx:domain', { limit: 2 })
+  assert.equal(search.command, 'search')
+  assert.equal(search.matches.length, 2)
+  assert.equal(search.truncated, true)
+  const savings = await measureRepositorySavings(context, { data: search })
+  assert.equal(savings.available, true)
+  assert.ok(savings.estimatedRepositoryTokens > savings.estimatedCoreReceiptTokens)
 })

@@ -1,10 +1,18 @@
 {
   "name": "@hamedb89/repo-context",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Bounded, verifiable repository context for agents and developer tools.",
+  "keywords": [
+    "repository",
+    "developer-tools",
+    "codebase",
+    "ai-agents",
+    "cli"
+  ],
+  "author": "Hamed Bahrami",
   "type": "module",
   "bin": {
-    "repo-context": "./bin/repo-context.js"
+    "repo-context": "bin/repo-context.js"
   },
   "exports": {
     ".": {
@@ -15,15 +23,31 @@
   "files": [
     "bin",
     "schema",
+    "skills",
     "src",
     "README.md"
   ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/hamedb89/repo-context.git"
+  },
+  "bugs": {
+    "url": "https://github.com/hamedb89/repo-context/issues"
+  },
+  "homepage": "https://github.com/hamedb89/repo-context#readme",
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "test": "node --test",
+    "test:bun": "bun test",
     "check": "node --check src/*.js && node --check bin/repo-context.js && node --test"
   },
   "engines": {
     "node": ">=20"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "devDependencies": {
+    "@hamedb89/repo-context": "^0.1.0"
+  }
 }

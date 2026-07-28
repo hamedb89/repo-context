@@ -9,9 +9,13 @@ export {
 export {
   compactDiscoveryResult,
   formatDiscoveryResult,
+  agentInstructions,
   impactRepository,
+  inspectRepositoryFile,
+  orientRepository,
   repoConceptSuggestions,
   repositorySourceState,
+  searchRepository,
   whereRepositoryConcept,
 } from './repo-discovery.js'
 export {
@@ -21,4 +25,5 @@ export {
   readRepoMap,
   repoMapDomainSuggestions,
 } from './repo-map.js'
+export { measureRepositorySavings, recordRepositorySavings } from './usage.js'
 export { runCli } from './cli.js'
