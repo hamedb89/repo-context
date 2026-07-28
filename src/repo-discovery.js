@@ -462,20 +462,28 @@ export const impactRepository = async (context, options = {}) => {
     }] : []
   })
   const direct = affected.filter(({ reason }) => reason.kind === 'changed-file')
-  const testDomainIds = new Set(
-    affected
-      .filter(({ reason }) =>
-        reason.kind === 'changed-file'
-        || (reason.via !== null && directWorkspaceIds.has(reason.via))
-      )
-      .map(({ domain }) => domain),
+  const testWorkspaces = affected.filter(({ reason }) =>
+    reason.kind === 'changed-file'
+    || (reason.via !== null && directWorkspaceIds.has(reason.via))
   )
-  const testCommands = [...new Set(
-    [...testDomainIds].flatMap((id) =>
+  const fallbackDomainIds = new Set()
+  const workspaceTestCommands = testWorkspaces.flatMap((workspace) => {
+    const commands = context.config.commands.testsByWorkspace[workspace.workspace] ?? []
+    if (commands.length === 0) fallbackDomainIds.add(workspace.domain)
+    return commands.map((command) => renderCommand(context, command, {
+      workspace: workspace.workspace,
+      domain: workspace.domain,
+      path: workspace.path,
+    }))
+  })
+  const testDomainIds = new Set(testWorkspaces.map(({ domain }) => domain))
+  const testCommands = [...new Set([
+    ...workspaceTestCommands,
+    ...[...fallbackDomainIds].flatMap((id) =>
       (context.config.commands.testsByDomain[id] ?? [])
-        .map((command) => renderCommand(context, command)),
+        .map((command) => renderCommand(context, command, { domain: id })),
     ),
-  )]
+  ])]
   if (
     testCommands.length === 0
     && context.config.commands.fallbackTest

@@ -129,6 +129,8 @@ Domains may cover more than one workspace. Legacy maps can keep `boundary` and `
 
 Impact traverses workspace dependencies first, then returns both `workspace` and `domain` in each affected result.
 
+`map check --json` prints its validation receipt in all cases and exits with code `2` when the map is invalid, making it suitable for CI guards.
+
 Add `--measure-savings` to compare the core receipt with sending every file in the configured discovery-root profile. The result is an estimated context saving, not provider billing. Add `--record-usage` to append that receipt to `.repo-context/usage.jsonl` (configurable with `usage.artifactPath`).
 
 ```sh
@@ -153,6 +155,8 @@ Verification commands can use the `{runner}` placeholder. Configure `commands.ru
   }
 }
 ```
+
+Use `testsByWorkspace` when an affected workspace needs its own test command. Workspace commands take precedence over `testsByDomain` and receive `{workspace}`, `{domain}`, and `{path}` template values.
 
 Use `commands.invocation` to make every returned repository-context command pass through a repository façade, such as `"./bin/faaast context"`.
 

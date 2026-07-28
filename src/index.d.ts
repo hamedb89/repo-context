@@ -28,6 +28,7 @@ export type RepoContextConfig = {
     mapCheck: string
     fallbackSearchRoots: string[]
     fallbackTest: string | null
+    testsByWorkspace: Record<string, string[]>
     testsByDomain: Record<string, string[]>
     verificationRules: Array<{
       domains?: string[]

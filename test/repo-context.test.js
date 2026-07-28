@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { resolve } from 'node:path'
 import { test } from 'node:test'
@@ -14,6 +14,7 @@ import {
   loadRepoContext,
   measureRepositorySavings,
   orientRepository,
+  runCli,
   searchRepository,
   whereRepositoryConcept,
 } from '../src/index.js'
@@ -165,7 +166,9 @@ test('compares declared domains with live workspace evidence', async (t) => {
   const context = await loadRepoContext(root)
   const result = await inspectRepoMapDomain(context, 'api')
   assert.equal(result.confidence, 'verified')
-  assert.deepEqual(result.evidence.dependencies.discovered, ['contracts'])
+  assert.deepEqual(result.evidence.workspaces[0].dependencies, [{
+    workspace: 'contracts', domain: 'contracts', path: 'packages/contracts',
+  }])
 })
 
 test('token estimate describes the serialized compact JSON', () => {
@@ -212,10 +215,39 @@ test('traverses workspace dependencies while retaining semantic domains', async 
     ],
   })
   const context = await loadRepoContext(root)
+  context.config.commands.testsByWorkspace = {
+    'planner-core': ['test {workspace}'],
+    'planner-calendar': ['test {workspace}'],
+    web: ['test {workspace}'],
+  }
   const result = await impactRepository(context, { files: ['packages/contracts/src/index.ts'] })
   assert.deepEqual(result.direct.map(({ workspace }) => workspace), ['planner-core'])
   assert.deepEqual(result.affected.map(({ workspace }) => workspace), [
     'planner-core', 'planner-calendar', 'web',
   ])
   assert.equal(result.affected[1].domain, 'planner')
+  assert.deepEqual(result.tests.commands, [
+    'test planner-core', 'test planner-calendar', 'test web',
+  ])
+  const inspection = await inspectRepoMapDomain(context, 'planner')
+  assert.deepEqual(inspection.evidence.workspaces.map(({ id }) => id), [
+    'planner-core', 'planner-calendar',
+  ])
+  assert.equal(inspection.issues.some(({ code }) => code === 'UNMAPPED_DEPENDENCY'), false)
+})
+
+test('returns validation exit code for an invalid repository map', async (t) => {
+  const root = await fixture()
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const mapPath = resolve(root, 'docs/architecture/repo-map.json')
+  const map = JSON.parse(await readFile(mapPath, 'utf8'))
+  map.domains[0].boundary = 'packages/missing'
+  await writeJson(mapPath, map)
+  const output = []
+  const exitCode = await runCli(['--root', root, 'map', 'check', '--json'], {
+    stdout: { write: (value) => output.push(value) },
+    stderr: { write: (value) => output.push(value) },
+  })
+  assert.equal(exitCode, 2)
+  assert.match(output.join(''), /"ok": false/)
 })

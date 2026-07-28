@@ -33,6 +33,7 @@ export const defaultConfig = Object.freeze({
     mapCheck: '{invocation} map check --json',
     fallbackSearchRoots: ['apps', 'packages', 'docs'],
     fallbackTest: null,
+    testsByWorkspace: {},
     testsByDomain: {},
     verificationRules: [],
   },

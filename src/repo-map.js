@@ -240,6 +240,62 @@ export const inspectRepoMapDomain = async (context, domainId) => {
       data: { availableDomains: map.domains.map(({ id }) => id) },
     })
   }
+  const graph = await workspaceGraph(context)
+  const domainWorkspaces = graph.workspaces.filter(({ domain: id }) => id === domainId)
+  const landmarks = await Promise.all(
+    domain.landmarks.map((landmark) => inspectLandmark(context, domain, landmark)),
+  )
+  const issues = []
+  for (const workspace of domainWorkspaces) {
+    if (!workspace.discovered) {
+      issues.push({
+        code: 'UNKNOWN_BOUNDARY',
+        path: workspace.path,
+        message: `Workspace "${workspace.id}" maps unknown boundary "${workspace.path}".`,
+      })
+    }
+    for (const dependency of workspace.dependencyIds) {
+      if (!graph.workspaces.some(({ id }) => id === dependency)) {
+        issues.push({
+          code: 'UNKNOWN_WORKSPACE_DEPENDENCY',
+          path: workspace.path,
+          message: `Workspace "${workspace.id}" depends on unknown workspace "${dependency}".`,
+        })
+      }
+    }
+  }
+  for (const landmark of landmarks) {
+    if (!landmark.exists) {
+      issues.push({ code: 'MISSING_LANDMARK', path: landmark.path, message: `Landmark "${landmark.path}" does not exist or cannot be read.` })
+    } else if (!landmark.valid) {
+      issues.push({ code: 'MISSING_MARKER', path: landmark.path, message: `Missing ${landmark.missingMarkers.join(', ')}.` })
+    }
+  }
+  const workspaceEvidence = domainWorkspaces.map((workspace) => ({
+    id: workspace.id,
+    path: workspace.path,
+    registered: workspace.discovered,
+    source: workspace.dependencyEvidence,
+    dependencies: workspace.dependencyIds.map((id) => {
+      const dependency = graph.workspaces.find((candidate) => candidate.id === id)
+      return { workspace: id, domain: dependency?.domain ?? null, path: dependency?.path ?? null }
+    }),
+  }))
+  const confidence = issues.length > 0
+    ? 'stale'
+    : domainWorkspaces.some(({ dependencyEvidence }) => dependencyEvidence !== 'workspace-manifest')
+      ? 'advisory'
+      : 'verified'
+  return {
+    domain: { id: domain.id, boundary: domain.boundary, boundaries: domain.boundaries, description: domain.description },
+    confidence,
+    evidence: { workspaces: workspaceEvidence, landmarks },
+    suggestedDependsOn: null,
+    issues,
+  }
+
+  /* Legacy single-boundary inspection retained below for source-history readability. */
+  {
   const workspaceBoundaries = await discoverWorkspaceBoundaries(context)
   const boundary = workspaceBoundaries.find(({ path }) => path === domain.boundary)
   const boundaryByPackageName = new Map(
@@ -369,6 +425,7 @@ export const inspectRepoMapDomain = async (context, domainId) => {
       ? discovered
       : null,
     issues,
+  }
   }
 }
 

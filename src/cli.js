@@ -124,6 +124,7 @@ export const runCli = async (
     let data
     let text
     let estimate = false
+    let exitCode = 0
     if (commandArgs[0] === 'orient') {
       command = 'orient'
       data = await orientRepository(context)
@@ -275,6 +276,7 @@ export const runCli = async (
       text = data.ok
         ? `Repository map valid: ${data.domains} domains, ${data.landmarks} landmarks.`
         : `Repository map invalid: ${data.issues.length} issue(s).`
+      if (!data.ok) exitCode = 2
     } else if (commandArgs[0] === 'bench') {
       command = 'bench'
       data = await benchmarkRepositoryQueries(context, {
@@ -313,7 +315,7 @@ export const runCli = async (
     } else {
       io.stdout.write(`${text}\n`)
     }
-    return 0
+    return exitCode
   } catch (error) {
     const normalized = error instanceof RepoContextError
       ? error

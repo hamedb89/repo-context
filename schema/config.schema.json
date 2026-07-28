@@ -71,7 +71,9 @@
       "type": "object",
       "properties": {
         "invocation": { "type": "string", "minLength": 1 },
-        "runner": { "type": "string", "minLength": 1 }
+        "runner": { "type": "string", "minLength": 1 },
+        "testsByWorkspace": { "type": "object" },
+        "testsByDomain": { "type": "object" }
       }
     },
     "benchmark": { "type": "object" }
