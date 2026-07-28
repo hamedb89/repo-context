@@ -1,6 +1,7 @@
 export { benchmarkRepositoryQueries } from './benchmark.js'
 export { benchmarkContextPack } from './ab-benchmark.js'
 export { runEvaluationSuite } from './evaluation-suite.js'
+export { runFalsificationSuite } from './falsification-suite.js'
 export { defaultConfig, loadRepoContext } from './config.js'
 export { createContextPack } from './context-pack.js'
 export {
@@ -8,6 +9,8 @@ export {
   calibrationFingerprint,
   generateCalibrationCorpus,
   optimizeRetrievalPolicy,
+  placeboCalibrationCorpus,
+  recordCalibrationFeedback,
   readCalibration,
 } from './calibration.js'
 export { RepoContextError } from './errors.js'
@@ -22,6 +25,7 @@ export { readRepositoryFile } from './repository-file.js'
 export {
   defaultRetrievalPolicy,
   planTaskQuery,
+  rankTaskCandidates,
   retrieveTaskCandidates,
   selectGatedCandidates,
 } from './task-retrieval.js'

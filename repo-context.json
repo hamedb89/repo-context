@@ -10,7 +10,7 @@
   },
   "markers": { "prefix": "repo" },
   "source": {
-    "ignoredPaths": ["node_modules", "package-lock.json"]
+    "ignoredPaths": ["node_modules", "bun.lock"]
   },
   "search": {
     "profiles": {

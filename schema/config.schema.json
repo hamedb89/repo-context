@@ -81,6 +81,7 @@
       "type": "object",
       "properties": {
         "artifactPath": { "type": ["string", "null"] },
+        "feedbackPath": { "type": ["string", "null"] },
         "auto": { "type": "boolean" },
         "maximumAgeHours": { "type": "number", "exclusiveMinimum": 0 },
         "maximumCases": { "type": "integer", "minimum": 4 },

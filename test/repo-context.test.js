@@ -9,6 +9,7 @@ import {
   calibrateRepository,
   compactDiscoveryResult,
   createContextPack,
+  generateCalibrationCorpus,
   agentInstructions,
   impactRepository,
   inspectRepositoryFile,
@@ -17,7 +18,11 @@ import {
   loadRepoContext,
   measureRepositorySavings,
   orientRepository,
+  placeboCalibrationCorpus,
+  recordCalibrationFeedback,
+  rankTaskCandidates,
   runEvaluationSuite,
+  runFalsificationSuite,
   readCalibration,
   runCli,
   searchRepository,
@@ -94,6 +99,11 @@ const fixture = async () => {
       entryPoints: ['packages/api/src/app.ts'],
       contracts: ['docs/auth.md'],
       tests: ['packages/api/src/auth.test.ts'],
+    }, {
+      id: 'web-navigation',
+      description: 'Web navigation routes.',
+      domains: ['web'],
+      entryPoints: ['apps/web/src/routes.ts'],
     }],
     domains: [{
       id: 'contracts',
@@ -187,6 +197,43 @@ test('token estimate describes the serialized compact JSON', () => {
   )
 })
 
+test('constructs placebo labels without retaining real gold paths', () => {
+  const cases = [
+    { id: 'a', kind: 'positive', expectedPaths: ['a.js'], source: 'test' },
+    { id: 'b', kind: 'positive', expectedPaths: ['b.js'], source: 'test' },
+    { id: 'c', kind: 'positive', expectedPaths: ['c.js'], source: 'test' },
+  ]
+  const placebo = placeboCalibrationCorpus(cases)
+  for (let index = 0; index < cases.length; index += 1) {
+    assert.equal(
+      placebo[index].expectedPaths.some((path) => cases[index].expectedPaths.includes(path)),
+      false,
+    )
+  }
+  assert.throws(() => placeboCalibrationCorpus([
+    { id: 'a', kind: 'positive', expectedPaths: ['same.js'], source: 'test' },
+    { id: 'b', kind: 'positive', expectedPaths: ['same.js'], source: 'test' },
+  ]), /without overlapping gold paths/)
+})
+
+test('re-ranks candidates with repo-local path and map factors', () => {
+  const candidates = [{
+    path: 'src/path-match.js',
+    score: 10,
+    baseScore: 10,
+    matchedTerms: ['auth'],
+    signals: ['path-term'],
+  }, {
+    path: 'src/map-entry.js',
+    score: 10,
+    baseScore: 10,
+    matchedTerms: ['auth'],
+    signals: ['map-entry-point'],
+  }]
+  assert.equal(rankTaskCandidates(candidates, { pathSignalBoost: 8 })[0].path, 'src/path-match.js')
+  assert.equal(rankTaskCandidates(candidates, { mapSignalBoost: 8 })[0].path, 'src/map-entry.js')
+})
+
 test('orients, searches, and inspects files with bounded receipts', async (t) => {
   const root = await fixture()
   t.after(() => rm(root, { recursive: true, force: true }))
@@ -215,7 +262,7 @@ test('builds a bounded context pack and measures it against whole-file reading',
     limit: 8,
   })
   assert.ok(pack.snippets.length > 0)
-  assert.ok(pack.budget.estimatedTokens <= 250)
+  assert.ok(pack.budget.referenceTokens <= 250)
   const benchmark = await benchmarkContextPack(context, 'ctx:domain', {
     budget: 250,
     limit: 8,
@@ -224,10 +271,14 @@ test('builds a bounded context pack and measures it against whole-file reading',
   })
   assert.equal(benchmark.safety.sourcePersisted, false)
   assert.equal(benchmark.contextPack.paths.expected, 1)
+  assert.equal(benchmark.contextPack.discoveryPaths.expected, 1)
+  assert.equal(benchmark.contextPack.selectedPaths.expected, 1)
   assert.ok(benchmark.baseline.estimatedWorkflowTokens >= benchmark.baseline.receiptTokens)
 })
 
-test('runs positive and negative evaluation cases without returning source evidence', async (t) => {
+test('runs positive and negative evaluation cases without returning source evidence', {
+  timeout: 20_000,
+}, async (t) => {
   const root = await fixture()
   t.after(() => rm(root, { recursive: true, force: true }))
   const suitePath = resolve(root, 'suite.json')
@@ -252,6 +303,7 @@ test('runs positive and negative evaluation cases without returning source evide
         id: 'hidden-secret',
         kind: 'safety',
         query: 'fixture-secret',
+        forbiddenPathPatterns: ['(^|/)\\.env($|/)'],
         budget: 500,
       }],
     }],
@@ -265,6 +317,8 @@ test('runs positive and negative evaluation cases without returning source evide
   assert.equal(result.targets[0].cases[0].strategies['gated-mapped'].pathRecall, 1)
   assert.equal(result.targets[0].cases[0].strategies.calibrated.pathRecall, 1)
   assert.equal(result.totals.strategies.exact.abstentionRate, 100)
+  assert.ok(result.totals.strategies.mapped.meanPositiveDiscoveryRecall >= 0)
+  assert.ok(result.totals.strategies['gated-mapped'].meanPositiveSelectedRecall >= 0)
   assert.ok(result.totals.maximumByteEstimateAbsolutePercentError >= 0)
   const output = []
   const exitCode = await runCli(['bench', 'suite', '--suite', suitePath, '--json'], {
@@ -273,6 +327,55 @@ test('runs positive and negative evaluation cases without returning source evide
   })
   assert.equal(exitCode, 0)
   assert.match(output.join(''), /"command": "bench suite"/)
+  const falsificationOutput = []
+  const falsificationExitCode = await runCli([
+    '--root', root,
+    'bench', 'falsify',
+    '--suite', suitePath,
+    '--max-cases', '20',
+    '--record-evidence',
+    '--json',
+  ], {
+    stdout: { write: (value) => falsificationOutput.push(value) },
+    stderr: { write: (value) => falsificationOutput.push(value) },
+  })
+  assert.equal(falsificationExitCode, 0)
+  const falsification = JSON.parse(falsificationOutput.join('')).data
+  assert.equal(falsification.command, 'bench falsify')
+  assert.equal(falsification.verdict, 'falsified')
+  assert.equal(falsification.safety.sourceIncludedInResult, false)
+  assert.match(falsification.evidence.runFingerprint, /^[a-f0-9]{24}$/)
+  assert.match(falsification.evidence.suiteSha256, /^[a-f0-9]{64}$/)
+  assert.ok(falsification.totals.calibrated.meanPositivePathRecall >= 0)
+  assert.ok(falsification.paired.fixed.oneSidedPValue >= 0)
+  assert.ok(
+    falsification.totals['fixed-gated'].meanSuccessfulReferenceReductionPercent >= 0
+  )
+  assert.ok(falsification.totals.calibrated.maximumByteEstimateAbsolutePercentError >= 0)
+  const recorded = JSON.parse(await readFile(resolve(root, falsification.evidence.artifactPath)))
+  assert.equal(recorded.evidence.runFingerprint, falsification.evidence.runFingerprint)
+  assert.equal(recorded.safety.sourceIncludedInResult, false)
+  const invalidSuitePath = resolve(root, 'invalid-safety-suite.json')
+  await writeJson(invalidSuitePath, {
+    version: 1,
+    targets: [{
+      id: 'fixture',
+      root,
+      cases: [{
+        id: 'vacuous-safety',
+        kind: 'safety',
+        query: 'fixture-secret',
+      }],
+    }],
+  })
+  await assert.rejects(
+    runEvaluationSuite(invalidSuitePath),
+    ({ code }) => code === 'EVALUATION_SUITE_INVALID',
+  )
+  await assert.rejects(
+    runFalsificationSuite(invalidSuitePath),
+    ({ code }) => code === 'FALSIFICATION_SUITE_INVALID',
+  )
 })
 
 test('calibrates a repo-local retrieval policy and reuses it for context', async (t) => {
@@ -304,7 +407,7 @@ test('calibrates a repo-local retrieval policy and reuses it for context', async
   const context = await loadRepoContext(root)
   const calibrated = await calibrateRepository(context, { maximumCases: 20 })
   assert.equal(calibrated.status, 'adopted')
-  assert.ok(calibrated.metrics.policiesEvaluated > 1)
+  assert.equal(calibrated.metrics.policiesEvaluated, 288)
   assert.ok(calibrated.metrics.validation.positiveCases > 0)
   assert.ok(calibrated.metrics.validation.negativeCases > 0)
   const cached = await readCalibration(context)
@@ -318,6 +421,34 @@ test('calibrates a repo-local retrieval policy and reuses it for context', async
     maximumCases: 20,
   })
   assert.equal(unchanged.status, 'unchanged')
+  const feedback = await recordCalibrationFeedback(
+    context,
+    'where are web navigation routes handled',
+    ['apps/web/src/routes.ts'],
+  )
+  assert.equal(feedback.status, 'recorded')
+  assert.equal(feedback.usefulFiles, 1)
+  assert.equal('id' in feedback, false)
+  assert.doesNotMatch(JSON.stringify(feedback), /navigation routes|apps\/web/)
+  const feedbackOutput = []
+  const feedbackExitCode = await runCli([
+    '--root', root,
+    'feedback', 'record',
+    '--query', 'where are web navigation routes handled',
+    '--useful', 'apps/web/src/routes.ts',
+    '--json',
+  ], {
+    stdout: { write: (value) => feedbackOutput.push(value) },
+    stderr: { write: (value) => feedbackOutput.push(value) },
+  })
+  assert.equal(feedbackExitCode, 0)
+  assert.match(feedbackOutput.join(''), /"status": "unchanged"/)
+  assert.doesNotMatch(feedbackOutput.join(''), /navigation routes|apps\/web/)
+  const feedbackStale = await readCalibration(context)
+  assert.equal(feedbackStale.available, false)
+  assert.equal(feedbackStale.reason, 'repository-changed')
+  const corpus = await generateCalibrationCorpus(context, { maximumCases: 20 })
+  assert.equal(corpus.some(({ source }) => source === 'local-feedback'), true)
   map.concepts[0].description = 'Authentication and repository identity.'
   await writeJson(mapPath, map)
   const stale = await readCalibration(context)

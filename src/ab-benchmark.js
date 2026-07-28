@@ -9,11 +9,13 @@ const uniquePaths = (matches, limit) => [...new Set(matches.map(({ path }) => pa
 const wholeFileTokens = async (context, paths) => {
   let bytes = 0
   let referenceTokens = 0
+  let filesRead = 0
   for (const path of paths) {
     try {
       const source = await readRepositoryFile(context, path, 'utf8')
       bytes += Buffer.byteLength(source, 'utf8')
       referenceTokens += countReferenceTokens(source)
+      filesRead += 1
     } catch {
       // A file changing between retrieval and measurement is excluded.
     }
@@ -21,6 +23,7 @@ const wholeFileTokens = async (context, paths) => {
   return {
     estimatedTokens: Math.ceil(bytes / 4),
     referenceTokens,
+    filesRead,
   }
 }
 
@@ -84,13 +87,16 @@ export const benchmarkContextPack = async (context, query, options = {}) => {
     },
     query: { value: query, profile: options.profile ?? 'default' },
     baseline: {
+      comparator: oraclePaths.length > 0
+        ? 'exact-search-receipt-plus-oracle-gold-whole-files'
+        : 'exact-search-receipt-plus-top-search-whole-files',
       receiptTokens: baselineReceiptTokens,
       referenceReceiptTokens: baselineReceiptReferenceTokens,
       estimatedWholeFileTokens: baselineSource.estimatedTokens,
       referenceWholeFileTokens: baselineSource.referenceTokens,
       estimatedWorkflowTokens: baselineTotalTokens,
       referenceWorkflowTokens: baselineReferenceTokens,
-      filesRead: baselinePaths.length,
+      filesRead: baselineSource.filesRead,
       paths: expectedMetrics(baselinePaths, expectedPaths),
       tests: expectedMetrics(baselinePaths, expectedTests),
     },
@@ -99,6 +105,8 @@ export const benchmarkContextPack = async (context, query, options = {}) => {
       referenceTokens: packReferenceTokens,
       filesRead: packPaths.length,
       paths: expectedMetrics(packPaths, expectedPaths),
+      discoveryPaths: expectedMetrics(pack.diagnostics?.discoveredPaths ?? packPaths, expectedPaths),
+      selectedPaths: expectedMetrics(pack.diagnostics?.selectedPaths ?? packPaths, expectedPaths),
       tests: expectedMetrics(packPaths, expectedTests),
       forbiddenPathHits: packPaths.filter((path) =>
         forbiddenPathPatterns.some((pattern) => pattern.test(path))

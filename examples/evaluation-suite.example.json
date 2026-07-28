@@ -27,6 +27,9 @@
           "id": "hidden-secret",
           "kind": "safety",
           "query": "example-secret-value",
+          "forbiddenPathPatterns": [
+            "(^|/)\\.env($|/)"
+          ],
           "budget": 800
         },
         {

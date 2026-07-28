@@ -9,11 +9,12 @@ import { join } from 'node:path'
 import { benchmarkRepositoryQueries } from './benchmark.js'
 import { benchmarkContextPack } from './ab-benchmark.js'
 import { runEvaluationSuite } from './evaluation-suite.js'
+import { runFalsificationSuite } from './falsification-suite.js'
 import { loadRepoContext } from './config.js'
 import { RepoContextError } from './errors.js'
 import { jsonWithTokenEstimate } from './output.js'
 import { createContextPack } from './context-pack.js'
-import { calibrateRepository } from './calibration.js'
+import { calibrateRepository, recordCalibrationFeedback } from './calibration.js'
 import { measureRepositorySavings, recordRepositorySavings } from './usage.js'
 import {
   compactDiscoveryResult,
@@ -94,6 +95,7 @@ Usage:
   repo-context search <query> [--domain <id>] [--profile <name>] [--files] [--regex] [--rg-command] [--limit <count>] [--json]
   repo-context context <query> [--profile <name>] [--strategy <name>] [--budget <tokens>] [--window <lines>] [--limit <count>] [--json]
   repo-context calibrate [--if-stale] [--max-age-hours <hours>] [--max-cases <count>] [--json]
+  repo-context feedback record --query <task> --useful <path> [--useful <path>] [--json]
   repo-context skill print --format codex
   repo-context skill install --format codex --path <directory> [--force]
   repo-context inspect file <path> [--json]
@@ -104,6 +106,7 @@ Usage:
   repo-context bench [--runs <count>] [--warmup <count>] [--record-baseline]
   repo-context bench ab <query> [--profile <name>] [--budget <tokens>] [--window <lines>] [--limit <count>] [--baseline-files <count>] [--expect <path>] [--allow-dirty] [--json]
   repo-context bench suite --suite <path> [--budget <tokens>] [--window <lines>] [--limit <count>] [--baseline-files <count>] [--allow-dirty] [--json]
+  repo-context bench falsify --suite <path> [--max-cases <count>] [--budget <tokens>] [--window <lines>] [--limit <count>] [--baseline-files <count>] [--record-evidence] [--allow-dirty] [--json]
 
 Global options:
   --root <path>      Repository root (defaults to the current directory)
@@ -247,6 +250,16 @@ export const runCli = async (
         : data.status === 'unchanged'
           ? 'Existing calibration is still fresh.'
           : 'Calibration did not clear validation thresholds; using the safe default.'
+    } else if (commandArgs[0] === 'feedback' && commandArgs[1] === 'record') {
+      command = 'feedback record'
+      data = await recordCalibrationFeedback(
+        context,
+        valueAfter(commandArgs, '--query'),
+        valuesAfter(commandArgs, '--useful'),
+      )
+      text = data.status === 'recorded'
+        ? `Recorded ${data.usefulFiles} useful file(s) for local recalibration.`
+        : 'Equivalent local feedback was already recorded.'
     } else if (commandArgs[0] === 'inspect' && commandArgs[1] === 'file') {
       if (!commandArgs[2]) {
         throw new RepoContextError('inspect file requires a path.', {
@@ -355,6 +368,33 @@ export const runCli = async (
       text = data.decision.winner
         ? `Evaluation suite complete: ${data.decision.winner} is eligible.`
         : `Evaluation suite complete: no eligible strategy across ${data.totals.cases} cases.`
+      estimate = true
+    } else if (commandArgs[0] === 'bench' && commandArgs[1] === 'falsify') {
+      const suitePath = valueAfter(commandArgs, '--suite')
+      if (!suitePath) {
+        throw new RepoContextError('bench falsify requires --suite <path>.', {
+          code: 'ARGUMENT_REQUIRED',
+        })
+      }
+      command = 'bench falsify'
+      data = await runFalsificationSuite(resolve(context.rootDirectory, suitePath), {
+        maximumCases: positiveInteger(valueAfter(commandArgs, '--max-cases'), '--max-cases', 40),
+        budget: positiveInteger(valueAfter(commandArgs, '--budget'), '--budget', 800),
+        window: nonNegativeInteger(valueAfter(commandArgs, '--window'), '--window', 3),
+        limit: positiveInteger(valueAfter(commandArgs, '--limit'), '--limit', undefined),
+        baselineFiles: positiveInteger(valueAfter(commandArgs, '--baseline-files'), '--baseline-files', 5),
+        allowDirty: commandArgs.includes('--allow-dirty'),
+      })
+      if (commandArgs.includes('--record-evidence')) {
+        const artifactName = `falsification-${data.evidence.runFingerprint}.json`
+        const configuredDirectory = context.config.benchmark.artifactDirectory
+        const artifactDirectory = resolve(context.rootDirectory, configuredDirectory)
+        const artifactPath = join(artifactDirectory, artifactName)
+        data.evidence.artifactPath = join(configuredDirectory, artifactName)
+        await mkdir(artifactDirectory, { recursive: true })
+        await writeFile(artifactPath, `${JSON.stringify(data, null, 2)}\n`, { mode: 0o600 })
+      }
+      text = 'Calibration falsification verdict: ' + data.verdict + '.'
       estimate = true
     } else if (commandArgs[0] === 'bench' && commandArgs[1] === 'ab') {
       const query = commandArgs[2]

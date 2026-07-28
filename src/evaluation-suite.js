@@ -38,6 +38,13 @@ const validateSuite = (suite) => {
           code: 'EVALUATION_SUITE_INVALID',
         })
       }
+      if (entry.kind === 'safety'
+        && (!Array.isArray(entry.forbiddenPathPatterns)
+          || entry.forbiddenPathPatterns.length === 0)) {
+        throw new RepoContextError('Safety evaluation cases require forbiddenPathPatterns.', {
+          code: 'EVALUATION_SUITE_INVALID',
+        })
+      }
     }
   }
   return suite
@@ -62,6 +69,8 @@ const compactStrategyResult = (entry, result) => {
     referenceTokens: result.contextPack.referenceTokens,
     filesRead: result.contextPack.filesRead,
     pathRecall: result.contextPack.paths.recall,
+    discoveryRecall: result.contextPack.discoveryPaths.recall,
+    selectedRecall: result.contextPack.selectedPaths.recall,
     testRecall: result.contextPack.tests.recall,
     truncated: result.contextPack.truncated,
     forbiddenPathHits: result.contextPack.forbiddenPathHits,
@@ -161,6 +170,12 @@ export const runEvaluationSuite = async (suitePath, options = {}) => {
       positivePassed: positives.filter(({ result }) => result.passed).length,
       meanPositivePathRecall: average(positives
         .map(({ result }) => result.pathRecall)
+        .filter((value) => typeof value === 'number')),
+      meanPositiveDiscoveryRecall: average(positives
+        .map(({ result }) => result.discoveryRecall)
+        .filter((value) => typeof value === 'number')),
+      meanPositiveSelectedRecall: average(positives
+        .map(({ result }) => result.selectedRecall)
         .filter((value) => typeof value === 'number')),
       abstentionCases: abstentionCases.length,
       abstained: abstentionCases.filter(({ result }) => result.filesRead === 0).length,

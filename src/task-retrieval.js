@@ -197,11 +197,32 @@ export const defaultRetrievalPolicy = Object.freeze({
   minimumCoverage: 0.6,
   minimumScore: 8,
   minimumLexicalMatches: 2,
+  pathSignalBoost: 0,
+  mapSignalBoost: 0,
   requirePathSignal: true,
   allowExactPhrase: true,
   allowDirectConcept: true,
   maximumFiles: 8,
 })
+
+export const rankTaskCandidates = (candidates, override = {}) => {
+  const policy = { ...defaultRetrievalPolicy, ...override }
+  return candidates.map((candidate) => {
+    const baseScore = candidate.baseScore ?? candidate.score
+    const mapSignal = candidate.signals.some((signal) => signal.startsWith('map-'))
+    return {
+      ...candidate,
+      baseScore,
+      score: baseScore
+        + (candidate.signals.includes('path-term') ? policy.pathSignalBoost : 0)
+        + (mapSignal ? policy.mapSignalBoost : 0),
+    }
+  }).sort((left, right) =>
+    right.score - left.score
+    || right.matchedTerms.length - left.matchedTerms.length
+    || left.path.localeCompare(right.path)
+  )
+}
 
 export const selectGatedCandidates = (ranked, plan, exactConcepts, override = {}) => {
   const policy = { ...defaultRetrievalPolicy, ...override }
@@ -210,7 +231,7 @@ export const selectGatedCandidates = (ranked, plan, exactConcepts, override = {}
     policy.minimumLexicalMatches,
     Math.ceil(plan.words.length * policy.minimumCoverage),
   )
-  return ranked.filter((candidate) => {
+  return rankTaskCandidates(ranked, policy).filter((candidate) => {
     if (policy.allowExactPhrase && candidate.signals.includes('exact-phrase')) return true
     if (policy.allowDirectConcept
       && exactConcepts.length === 1
@@ -235,20 +256,17 @@ export const retrieveTaskCandidates = async (context, query, options = {}) => {
   const mapResult = options.mapAssisted
     ? await addMapMatches(context, plan, candidates)
     : { used: false, exactConcepts: [] }
-  const ranked = [...candidates.values()]
+  const discovered = [...candidates.values()]
     .map((candidate) => ({
       ...candidate,
+      baseScore: candidate.score - pathPenalty(candidate.path),
       score: candidate.score - pathPenalty(candidate.path),
       matchedTerms: [...candidate.matchedTerms],
       signals: [...candidate.signals],
       mapConcepts: [...candidate.mapConcepts],
     }))
     .filter(({ score }) => score > 0)
-    .sort((left, right) =>
-      right.score - left.score
-      || right.matchedTerms.length - left.matchedTerms.length
-      || left.path.localeCompare(right.path)
-    )
+  const ranked = rankTaskCandidates(discovered, options.policy)
     .slice(0, options.limit ?? details.profile.limit ?? 40)
   const selected = options.gated
     ? selectGatedCandidates(ranked, plan, mapResult.exactConcepts, options.policy)
@@ -279,6 +297,7 @@ export const retrieveTaskCandidates = async (context, query, options = {}) => {
       policy: { ...defaultRetrievalPolicy, ...options.policy },
       abstained: selected.length === 0,
     } : undefined,
+    discoveryCandidates: ranked,
     candidates: selected,
     truncated: candidates.size > ranked.length,
   }

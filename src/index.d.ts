@@ -44,6 +44,7 @@ export type RepoContextConfig = {
   }
   calibration: {
     artifactPath: string | null
+    feedbackPath: string | null
     auto: boolean
     maximumAgeHours: number
     maximumCases: number
@@ -223,12 +224,15 @@ export function benchmarkContextPack(context: RepoContext, query: string, option
   expectedTests?: string[]
   allowDirty?: boolean
   strategy?: 'exact' | 'ranked' | 'mapped' | 'gated-mapped'
+  policy?: RetrievalPolicy
 }): Promise<any>
 export function planTaskQuery(query: string): { phrase: string; words: string[]; terms: string[] }
 export type RetrievalPolicy = {
   minimumCoverage: number
   minimumScore: number
   minimumLexicalMatches: number
+  pathSignalBoost: number
+  mapSignalBoost: number
   requirePathSignal: boolean
   allowExactPhrase: boolean
   allowDirectConcept: boolean
@@ -248,10 +252,16 @@ export function selectGatedCandidates(
   exactConcepts: string[],
   policy?: Partial<RetrievalPolicy>,
 ): any[]
+export function rankTaskCandidates(
+  candidates: any[],
+  policy?: Partial<RetrievalPolicy>,
+): any[]
 export function calibrateRepository(context: RepoContext, options?: {
   ifStale?: boolean
   maximumAgeHours?: number
   maximumCases?: number
+  persist?: boolean
+  placebo?: boolean
 }): Promise<any>
 export function readCalibration(context: RepoContext, options?: {
   maximumAgeHours?: number
@@ -260,6 +270,12 @@ export function calibrationFingerprint(context: RepoContext): Promise<string>
 export function generateCalibrationCorpus(context: RepoContext, options?: {
   maximumCases?: number
 }): Promise<any[]>
+export function placeboCalibrationCorpus(cases: any[]): any[]
+export function recordCalibrationFeedback(
+  context: RepoContext,
+  query: string,
+  usefulPaths: string[],
+): Promise<any>
 export function optimizeRetrievalPolicy(trainEvidence: any[], validationEvidence: any[], config: {
   minimumPositiveRecall: number
   minimumNegativeAbstention: number
@@ -269,6 +285,14 @@ export function runEvaluationSuite(suitePath: string, options?: {
   window?: number
   limit?: number
   baselineFiles?: number
+  allowDirty?: boolean
+}): Promise<any>
+export function runFalsificationSuite(suitePath: string, options?: {
+  budget?: number
+  window?: number
+  limit?: number
+  baselineFiles?: number
+  maximumCases?: number
   allowDirty?: boolean
 }): Promise<any>
 export function runCli(

@@ -2,6 +2,12 @@
 
 `repo-context` gives agents and developer tools focused, verifiable answers about a codebase—without sending a broad repository search into context.
 
+> [!CAUTION]
+> **Evidence confidence: low — experimental.** The deterministic commands and
+> safety contracts are covered by automated tests, but the current real-repository
+> performance evidence is too small and insufficiently reproducible to support
+> general claims about retrieval accuracy or end-to-end token savings.
+
 It uses a small repository map to answer three practical questions:
 
 - Where does a product concept live?
@@ -150,7 +156,11 @@ Use `usage.baselineProfile` to choose which configured search profile defines th
 repo-context --root /path/to/repository context authentication --budget 800 --json
 ```
 
-`bench ab` compares that context pack with the common workflow of receiving a full search receipt and opening the first matching files. It reports aggregate token estimates only; it does not write an artifact or include source snippets in the benchmark result.
+`bench ab` compares that context pack with an exact-search receipt plus whole
+files. Without gold paths it opens the first search matches; with `--expect` or an
+evaluation suite it opens the known gold files, making the result an
+oracle-assisted context-size comparison rather than a measured user workflow. It
+does not include source snippets in the benchmark result.
 
 ```sh
 repo-context --root /path/to/clean-snapshot \
@@ -196,8 +206,81 @@ repo-context bench suite --suite /private/path/evaluation-suite.json --json
 ```
 
 The suite compares exact, ranked `rg`, repository-map-assisted, fixed gated-map,
-and repo-calibrated retrieval using the same cases and budget. See [the experiment protocol and current
-evidence](docs/retrieval-experiments.md).
+and repo-calibrated retrieval using the same cases and budget. It reports recall at
+three stages—discovered candidates, gate-selected candidates, and the final
+budgeted pack—so a miss can be attributed to discovery, ranking/gating, or context
+budgeting. See [the experiment protocol and current evidence](docs/retrieval-experiments.md).
+
+## Experimental evidence — low confidence
+
+This label applies to the product-effect claims, not to whether the commands run:
+
+| Area | Current confidence |
+| --- | --- |
+| Deterministic command behavior and output contracts | Tested |
+| Bounded packing and abstention mechanics | Tested |
+| Retrieval quality across real repositories | Low; experimental |
+| Repository-specific calibration improvement | Low; inconclusive |
+| End-to-end agent token savings | Not yet measured |
+
+An audit found that the 2026-07-28 runs did not retain a machine-readable result,
+suite hash, or snapshot fingerprints. The private suite and disposable snapshots
+were removed as intended, so the documented aggregates cannot now be independently
+reproduced or used to explain the earlier `0.50` versus later `0.40` result.
+
+The old runners also used “positive recall” for different calculations: mean
+path recall, any-path hit rate, and thresholded case success. These historical
+scores are therefore recorded but not treated as directly comparable:
+
+| Historical run | Reported result | Audited status |
+| --- | --- | --- |
+| Initial fixed gated-map suite | 0.70 positive score; 1.00 negative abstention and safety | Development evidence, not independent confirmation |
+| Earlier calibration holdout | 0.50 calibrated/fallback versus 0.30 fixed | Metric and snapshot identity were not retained |
+| Placebo falsification rerun | 4/10 calibrated positive cases passed versus 3/10 fixed and 3/10 placebo | Directionally positive, but statistically inconclusive |
+
+The old falsification runner returned `survives-this-test` because one additional
+success cleared its fixed `0.05` margin. That rule was too permissive. A paired
+one-sided sign test gives no better than `p = 0.50` for a one-case net advantage,
+so the corrected interpretation is `inconclusive`.
+
+The aggregate token observations are still useful, with a narrower meaning:
+
+| Policy | Mean reference tokens | Successful-case reduction | Mean / max byte-estimate error |
+| --- | ---: | ---: | ---: |
+| Fixed gated map | 479 | 84.31% | 4.84% / 14.33% |
+| Real repo calibration | 558 | 63.91% | 4.76% / 14.33% |
+| Shuffled-label fallback | 479 | 84.31% | 4.84% / 14.33% |
+
+“Reduction” compares a successful bounded pack with an exact-search receipt plus
+the complete, already-known gold files. It demonstrates that small source slices
+can be much smaller than reading whole relevant files. It does not measure a real
+end-to-end search workflow, retries after misses, or total agent token usage.
+
+The defensible claim is therefore: **when retrieval succeeds, `repo-context` can
+produce substantially smaller source context than reading whole known-relevant
+files. Repository-specific calibration remains an unproven hypothesis.**
+
+See [retrieval experiments](docs/retrieval-experiments.md) and the
+[calibration evidence audit](docs/calibration-evidence.md) for details.
+
+To challenge calibration itself, use the same held-out suite with the falsification
+runner:
+
+```sh
+repo-context bench falsify --suite /private/path/evaluation-suite.json \
+  --max-cases 40 --record-evidence --json
+```
+
+It evaluates fixed gating, real calibration, and a placebo policy trained on
+non-overlapping rotated labels. The current runner separates path recall from case
+success, requires explicit forbidden-path patterns, checks safety and abstention
+per target, adds a paired significance check, and emits privacy-safe suite and
+snapshot fingerprints. Its verdict can be `falsified`, `inconclusive`, or
+`survives-this-test`; the last result is still evidence, not proof.
+
+`--record-evidence` writes the source-free aggregate result beneath the configured
+benchmark artifact directory (ignored by default), so the run can be audited
+without committing the private suite.
 
 Positive cases require `expectedPaths`; negative cases pass only when the context
 pack abstains, while safety cases verify configured forbidden-path patterns. The
@@ -207,16 +290,32 @@ or a guarantee for every model.
 
 ## Repo-local calibration
 
-`calibrate` generates local cases from repository-map concepts, recent Git commit
-subjects, and synthetic negatives. It collects `rg` evidence once per case,
-evaluates a bounded grid of deterministic confidence policies in memory, and adopts a policy only
-when it clears both training and held-out recall and abstention thresholds.
+`calibrate` generates local cases from explicitly recorded useful files,
+repository-map concepts, recent Git commit subjects, and synthetic negatives. It
+collects `rg` evidence once per case, evaluates a bounded grid of deterministic
+ranking and confidence policies in memory, and adopts a policy only when it clears
+both training and held-out recall and abstention thresholds.
 
 ```sh
 repo-context calibrate --max-cases 40 --json
 repo-context calibrate --if-stale --json
 repo-context calibrate --if-stale --max-age-hours 12 --json
 ```
+
+After completing a real task, an agent or developer can record which files were
+actually useful:
+
+```sh
+repo-context feedback record \
+  --query "where is authentication callback handled" \
+  --useful apps/api/src/auth/callback.ts \
+  --json
+```
+
+Feedback queries and paths stay in a mode-`0600` local file, defaulting to
+`.git/repo-context/feedback.jsonl` in Git repositories. They are not returned by
+the command or written to the calibration cache. Recording feedback changes the
+repository fingerprint, so the next stale-check recalibrates with the new evidence.
 
 No source, commit subject, query, or matched path is written to the calibration
 cache. The cache contains the chosen numeric policy, repository fingerprint,
@@ -239,6 +338,7 @@ per repository:
 {
   "calibration": {
     "auto": true,
+    "feedbackPath": null,
     "maximumAgeHours": 24,
     "maximumCases": 40,
     "minimumPositiveRecall": 0.8,
@@ -293,7 +393,7 @@ The package includes a `repo-context` skill at [`skills/repo-context/SKILL.md`](
 
 ## Library API
 
-The CLI is a thin wrapper around the dependency-free ESM library:
+The CLI is a thin wrapper around the ESM library:
 
 ```js
 import {

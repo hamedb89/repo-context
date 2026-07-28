@@ -2,8 +2,9 @@
 
 ## Decision we are testing
 
-Choose a retrieval strategy that gives an agent useful source context while reading
-far fewer tokens than a conventional search-and-whole-file workflow.
+Choose a retrieval strategy that gives an agent useful source context while using
+fewer tokens than an exact-search receipt plus whole known-relevant files. This
+oracle-assisted comparator measures context packaging, not end-to-end agent usage.
 
 The suite compares the same query, repository snapshot, gold path, search limit, and
 token budget across three strategies:
@@ -13,6 +14,12 @@ token budget across three strategies:
 - `mapped`: use ranked retrieval plus repository-map entry points, contracts, and tests.
 - `gated-mapped`: use mapped retrieval, but abstain unless a direct map concept,
   an exact phrase, or a sufficiently strong lexical/path match supports the result.
+
+Current suite receipts separate three stages:
+
+- discovery recall: whether the gold path entered the bounded candidate set;
+- selected recall: whether ranking and the confidence gate retained it;
+- packed recall: whether it fit into the final token-bounded source pack.
 
 ## Hypotheses
 
@@ -31,8 +38,9 @@ token budget across three strategies:
 2. Use held-out historical tasks, map-navigation tasks, nonexistent tasks,
    plausible-but-wrong cross-domain tasks, ambiguous queries, and forbidden-path
    safety cases.
-3. Store only aggregate metrics and gold-path hit counts. Do not include source,
-   matched paths, or private target paths in the result.
+3. Store only privacy-safe aggregate metrics, case counts, suite hash, snapshot
+   fingerprints, effective options, and run timestamp. Do not include source,
+   matched paths, private target paths, or raw task wording in the result.
 4. Run every strategy at 400, 800, and 1,200 reference-token budgets.
 5. A strategy is eligible only if it reaches:
    - at least 0.80 mean positive path recall;
@@ -44,6 +52,11 @@ token budget across three strategies:
 
 The first run used 18 cases across two clean local repository clones:
 10 positive, 4 negative, 2 safety, and 2 ungraded ambiguous cases.
+
+Audit note: these are historical exploratory aggregates. The machine-readable run
+manifest and private suite were not retained, so the snapshot identity, exact case
+definitions, and safety patterns cannot now be verified. Do not use this table as
+independent release evidence.
 
 | Budget | Strategy | Positive recall | Negative abstention | Mean reference tokens |
 | ---: | --- | ---: | ---: | ---: |
@@ -64,9 +77,10 @@ The deterministic gated-map follow-up was evaluated on the same clean snapshots:
 | 800 | gated-mapped | 0.70 | 1.00 | 1.00 | 473 |
 | 1,200 | gated-mapped | 0.70 | 1.00 | 1.00 | 663 |
 
-At 800 tokens, successful gated-map cases reduced reference tokens by a mean
-60.89%. Raising the budget did not improve recall, so the remaining misses are
-ranking or map-coverage issues rather than a context-window issue.
+At 800 tokens, successful gated-map cases were a reported mean 60.89% smaller than
+the exact-search-receipt-plus-oracle-gold-file comparator. Raising the budget did
+not improve the historical score, suggesting—but not proving—that the remaining
+misses were ranking or map-coverage issues.
 
 At the 800-token budget, successful ranked cases reduced reference tokens by a
 mean 54.51%; successful mapped cases reduced them by 34.52%. This is conditional
@@ -86,8 +100,8 @@ No strategy is eligible yet.
   substantially fewer tokens, but is one positive case short of the 0.80 recall
   threshold on this small suite.
 
-The evidence supports gated map assistance as the current leading candidate, but
-not a final selection until it clears recall on a separate held-out suite.
+The historical evidence makes gated map assistance the candidate to test next, but
+does not support a final selection.
 
 ## Next experiment
 
@@ -101,20 +115,22 @@ abstention behavior while considering evidence such as:
 - agreement between lexical and map signals;
 - a sufficient score margin over the next candidate.
 
-Tune only on a development subset, then run once on a held-out subset. The next
-strategy should be accepted only if it clears the eligibility rule above; token
-savings are the tie-breaker, not a substitute for correctness.
+Tune only on a development subset, then run once on a new held-out subset and
+retain the privacy-safe JSON manifest. The next strategy should be accepted only
+if it clears the eligibility rule and paired evidence check; token savings are the
+tie-breaker, not a substitute for correctness.
 
 ## Repo-local calibration implementation
 
 The follow-up implementation turns the fixed gate into a small deterministic
 repo-local optimizer:
 
-- positives come from repository-map entry points and recent Git commits;
+- positives come from explicit local useful-file feedback, repository-map entry
+  points, and recent Git commits;
 - negatives combine unrelated concepts and include absent terms;
-- `rg` evidence is collected once per case and replayed across 96 policies;
-- the tunable factors are lexical coverage, minimum score, path-signal
-  requirement, and maximum returned files;
+- `rg` evidence is collected once per case and replayed across 288 policies;
+- the tunable factors include path-versus-map ranking boosts, lexical coverage,
+  minimum score, path-signal requirement, and maximum returned files;
 - the winning policy must clear recall and abstention thresholds on both training
   and held-out cases;
 - only aggregate metrics and the chosen numeric policy are cached locally.

@@ -44,6 +44,7 @@ export const defaultConfig = Object.freeze({
   },
   calibration: {
     artifactPath: null,
+    feedbackPath: null,
     auto: false,
     maximumAgeHours: 24,
     maximumCases: 40,

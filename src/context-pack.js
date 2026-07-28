@@ -67,6 +67,21 @@ const packPayload = ({
   truncated: snippets.length < candidateCount,
 })
 
+const finalizeTokenCounts = (payload) => {
+  for (let iteration = 0; iteration < 6; iteration += 1) {
+    const serialized = JSON.stringify(payload)
+    const estimatedTokens = estimateTextTokens(serialized)
+    const referenceTokens = countReferenceTokens(serialized)
+    if (payload.budget.estimatedTokens === estimatedTokens
+      && payload.budget.referenceTokens === referenceTokens) {
+      break
+    }
+    payload.budget.estimatedTokens = estimatedTokens
+    payload.budget.referenceTokens = referenceTokens
+  }
+  return payload
+}
+
 export const createContextPack = async (context, query, options = {}) => {
   const budget = options.budget ?? 800
   const window = options.window ?? 3
@@ -102,6 +117,9 @@ export const createContextPack = async (context, query, options = {}) => {
       policy,
     })
   const candidates = uniqueMatches(search.matches ?? search.candidates)
+  const discoveredCandidates = uniqueMatches(
+    search.discoveryCandidates ?? search.matches ?? search.candidates,
+  )
   const snippets = []
   let skippedUnreadableFiles = 0
   for (const match of candidates) {
@@ -112,7 +130,7 @@ export const createContextPack = async (context, query, options = {}) => {
       skippedUnreadableFiles += 1
       continue
     }
-    const candidate = packPayload({
+    const candidate = finalizeTokenCounts(packPayload({
       query,
       strategy,
       source: search.source,
@@ -121,11 +139,11 @@ export const createContextPack = async (context, query, options = {}) => {
       snippets: [...snippets, snippet],
       candidateCount: candidates.length,
       skippedUnreadableFiles,
-    })
-    if (countReferenceTokens(JSON.stringify(candidate)) > budget) break
+    }))
+    if (candidate.budget.referenceTokens > budget) break
     snippets.push(snippet)
   }
-  const result = packPayload({
+  const result = finalizeTokenCounts(packPayload({
     query,
     strategy,
     source: search.source,
@@ -134,8 +152,13 @@ export const createContextPack = async (context, query, options = {}) => {
     snippets,
     candidateCount: candidates.length,
     skippedUnreadableFiles,
+  }))
+  Object.defineProperty(result, 'diagnostics', {
+    enumerable: false,
+    value: {
+      discoveredPaths: discoveredCandidates.map(({ path }) => path),
+      selectedPaths: candidates.map(({ path }) => path),
+    },
   })
-  result.budget.estimatedTokens = estimateTextTokens(JSON.stringify(result))
-  result.budget.referenceTokens = countReferenceTokens(JSON.stringify(result))
   return result
 }
