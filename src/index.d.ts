@@ -42,6 +42,14 @@ export type RepoContextConfig = {
     baselinePath: string | null
     scenarios: Array<{ id: string; query: string; browse: string }>
   }
+  calibration: {
+    artifactPath: string | null
+    auto: boolean
+    maximumAgeHours: number
+    maximumCases: number
+    minimumPositiveRecall: number
+    minimumNegativeAbstention: number
+  }
 }
 
 export type RepoContext = {
@@ -183,6 +191,9 @@ export function compactDiscoveryResult(result: RepositoryDiscoveryResult): Recor
 export function formatDiscoveryResult(result: RepositoryDiscoveryResult): string
 export const tokenEstimator: 'utf8-bytes-divided-by-4-v1'
 export function estimateTextTokens(value: string): number
+export const referenceTokenEstimator: 'o200k-base-v1'
+export function countReferenceTokens(value: string): number
+export function readRepositoryFile(context: RepoContext, path: string, options?: string): Promise<string>
 export function measureRepositorySavings(context: RepoContext, receipt: unknown): Promise<Record<string, unknown>>
 export function recordRepositorySavings(context: RepoContext, entry: unknown): Promise<string>
 export function jsonWithTokenEstimate(value: Record<string, unknown>, spacing?: number): string
@@ -190,6 +201,75 @@ export function benchmarkRepositoryQueries(context: RepoContext, options?: {
   runs?: number
   warmup?: number
   recordBaseline?: boolean
+}): Promise<any>
+export function createContextPack(context: RepoContext, query: string, options?: {
+  profile?: string
+  budget?: number
+  window?: number
+  limit?: number
+  regex?: boolean
+  maximumLineCharacters?: number
+  strategy?: 'exact' | 'ranked' | 'mapped' | 'gated-mapped'
+  policy?: RetrievalPolicy
+}): Promise<any>
+export function benchmarkContextPack(context: RepoContext, query: string, options?: {
+  profile?: string
+  budget?: number
+  window?: number
+  limit?: number
+  regex?: boolean
+  baselineFiles?: number
+  expectedPaths?: string[]
+  expectedTests?: string[]
+  allowDirty?: boolean
+  strategy?: 'exact' | 'ranked' | 'mapped' | 'gated-mapped'
+}): Promise<any>
+export function planTaskQuery(query: string): { phrase: string; words: string[]; terms: string[] }
+export type RetrievalPolicy = {
+  minimumCoverage: number
+  minimumScore: number
+  minimumLexicalMatches: number
+  requirePathSignal: boolean
+  allowExactPhrase: boolean
+  allowDirectConcept: boolean
+  maximumFiles: number
+}
+export const defaultRetrievalPolicy: Readonly<RetrievalPolicy>
+export function retrieveTaskCandidates(context: RepoContext, query: string, options?: {
+  profile?: string
+  limit?: number
+  mapAssisted?: boolean
+  gated?: boolean
+  policy?: RetrievalPolicy
+}): Promise<any>
+export function selectGatedCandidates(
+  candidates: any[],
+  plan: { phrase: string; words: string[]; terms: string[] },
+  exactConcepts: string[],
+  policy?: Partial<RetrievalPolicy>,
+): any[]
+export function calibrateRepository(context: RepoContext, options?: {
+  ifStale?: boolean
+  maximumAgeHours?: number
+  maximumCases?: number
+}): Promise<any>
+export function readCalibration(context: RepoContext, options?: {
+  maximumAgeHours?: number
+}): Promise<any>
+export function calibrationFingerprint(context: RepoContext): Promise<string>
+export function generateCalibrationCorpus(context: RepoContext, options?: {
+  maximumCases?: number
+}): Promise<any[]>
+export function optimizeRetrievalPolicy(trainEvidence: any[], validationEvidence: any[], config: {
+  minimumPositiveRecall: number
+  minimumNegativeAbstention: number
+}): any
+export function runEvaluationSuite(suitePath: string, options?: {
+  budget?: number
+  window?: number
+  limit?: number
+  baselineFiles?: number
+  allowDirty?: boolean
 }): Promise<any>
 export function runCli(
   args: string[],

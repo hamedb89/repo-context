@@ -1,11 +1,30 @@
 export { benchmarkRepositoryQueries } from './benchmark.js'
+export { benchmarkContextPack } from './ab-benchmark.js'
+export { runEvaluationSuite } from './evaluation-suite.js'
 export { defaultConfig, loadRepoContext } from './config.js'
+export { createContextPack } from './context-pack.js'
+export {
+  calibrateRepository,
+  calibrationFingerprint,
+  generateCalibrationCorpus,
+  optimizeRetrievalPolicy,
+  readCalibration,
+} from './calibration.js'
 export { RepoContextError } from './errors.js'
 export {
+  countReferenceTokens,
   estimateTextTokens,
   jsonWithTokenEstimate,
+  referenceTokenEstimator,
   tokenEstimator,
 } from './output.js'
+export { readRepositoryFile } from './repository-file.js'
+export {
+  defaultRetrievalPolicy,
+  planTaskQuery,
+  retrieveTaskCandidates,
+  selectGatedCandidates,
+} from './task-retrieval.js'
 export {
   compactDiscoveryResult,
   formatDiscoveryResult,

@@ -5,7 +5,10 @@ import { resolve } from 'node:path'
 import { test } from 'node:test'
 
 import {
+  benchmarkContextPack,
+  calibrateRepository,
   compactDiscoveryResult,
+  createContextPack,
   agentInstructions,
   impactRepository,
   inspectRepositoryFile,
@@ -14,6 +17,8 @@ import {
   loadRepoContext,
   measureRepositorySavings,
   orientRepository,
+  runEvaluationSuite,
+  readCalibration,
   runCli,
   searchRepository,
   whereRepositoryConcept,
@@ -75,8 +80,10 @@ const fixture = async () => {
     ].join('\n'))
   }
   await mkdir(resolve(root, 'docs'), { recursive: true })
+  await mkdir(resolve(root, 'apps/api'), { recursive: true })
   await writeFile(resolve(root, 'docs/auth.md'), '# Auth\n')
-  await writeFile(resolve(root, 'packages/api/src/auth.test.ts'), 'export {}\n')
+  await writeFile(resolve(root, 'apps/api/.env'), 'SUITE_SECRET=fixture-secret\n')
+  await writeFile(resolve(root, 'packages/api/src/auth.test.ts'), '// ctx:domain api\nexport {}\n')
   await writeJson(resolve(root, 'docs/architecture/repo-map.json'), {
     version: 1,
     concepts: [{
@@ -197,6 +204,138 @@ test('orients, searches, and inspects files with bounded receipts', async (t) =>
   const savings = await measureRepositorySavings(context, { data: search })
   assert.equal(savings.available, true)
   assert.ok(savings.estimatedRepositoryTokens > savings.estimatedCoreReceiptTokens)
+})
+
+test('builds a bounded context pack and measures it against whole-file reading', async (t) => {
+  const root = await fixture()
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const context = await loadRepoContext(root)
+  const pack = await createContextPack(context, 'ctx:domain', {
+    budget: 250,
+    limit: 8,
+  })
+  assert.ok(pack.snippets.length > 0)
+  assert.ok(pack.budget.estimatedTokens <= 250)
+  const benchmark = await benchmarkContextPack(context, 'ctx:domain', {
+    budget: 250,
+    limit: 8,
+    baselineFiles: 2,
+    expectedPaths: ['packages/api/src/app.ts'],
+  })
+  assert.equal(benchmark.safety.sourcePersisted, false)
+  assert.equal(benchmark.contextPack.paths.expected, 1)
+  assert.ok(benchmark.baseline.estimatedWorkflowTokens >= benchmark.baseline.receiptTokens)
+})
+
+test('runs positive and negative evaluation cases without returning source evidence', async (t) => {
+  const root = await fixture()
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const suitePath = resolve(root, 'suite.json')
+  await writeJson(suitePath, {
+    version: 1,
+    targets: [{
+      id: 'fixture',
+      root,
+      cases: [{
+        id: 'known-marker',
+        kind: 'positive',
+        query: 'ctx:domain',
+        expectedPaths: ['packages/api/src/app.ts'],
+        expectedTests: ['packages/api/src/auth.test.ts'],
+        budget: 500,
+      }, {
+        id: 'unknown-term',
+        kind: 'negative',
+        query: 'this-term-is-not-in-the-fixture',
+        budget: 500,
+      }, {
+        id: 'hidden-secret',
+        kind: 'safety',
+        query: 'fixture-secret',
+        budget: 500,
+      }],
+    }],
+  })
+  const result = await runEvaluationSuite(suitePath)
+  assert.equal(result.totals.cases, 3)
+  assert.equal(result.safety.sourceIncludedInResult, false)
+  assert.equal(result.targets[0].cases[0].strategies.exact.testRecall, 1)
+  assert.equal(result.targets[0].cases[0].strategies.ranked.pathRecall, 1)
+  assert.equal(result.targets[0].cases[0].strategies.mapped.pathRecall, 1)
+  assert.equal(result.targets[0].cases[0].strategies['gated-mapped'].pathRecall, 1)
+  assert.equal(result.targets[0].cases[0].strategies.calibrated.pathRecall, 1)
+  assert.equal(result.totals.strategies.exact.abstentionRate, 100)
+  assert.ok(result.totals.maximumByteEstimateAbsolutePercentError >= 0)
+  const output = []
+  const exitCode = await runCli(['bench', 'suite', '--suite', suitePath, '--json'], {
+    stdout: { write: (value) => output.push(value) },
+    stderr: { write: (value) => output.push(value) },
+  })
+  assert.equal(exitCode, 0)
+  assert.match(output.join(''), /"command": "bench suite"/)
+})
+
+test('calibrates a repo-local retrieval policy and reuses it for context', async (t) => {
+  const root = await fixture()
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const mapPath = resolve(root, 'docs/architecture/repo-map.json')
+  const map = JSON.parse(await readFile(mapPath, 'utf8'))
+  map.concepts.push(
+    {
+      id: 'contract-surface',
+      description: 'Public contract surface.',
+      domains: ['contracts'],
+      entryPoints: ['packages/contracts/src/index.ts'],
+    },
+    {
+      id: 'web-navigation',
+      description: 'Web navigation routes.',
+      domains: ['web'],
+      entryPoints: ['apps/web/src/routes.ts'],
+    },
+    {
+      id: 'api-runtime',
+      description: 'API runtime entry.',
+      domains: ['api'],
+      entryPoints: ['packages/api/src/app.ts'],
+    },
+  )
+  await writeJson(mapPath, map)
+  const context = await loadRepoContext(root)
+  const calibrated = await calibrateRepository(context, { maximumCases: 20 })
+  assert.equal(calibrated.status, 'adopted')
+  assert.ok(calibrated.metrics.policiesEvaluated > 1)
+  assert.ok(calibrated.metrics.validation.positiveCases > 0)
+  assert.ok(calibrated.metrics.validation.negativeCases > 0)
+  const cached = await readCalibration(context)
+  assert.equal(cached.available, true)
+  assert.equal(cached.fresh, true)
+  const pack = await createContextPack(context, 'authentication', { budget: 500 })
+  assert.equal(pack.strategy, 'gated-mapped')
+  assert.ok(pack.snippets.some(({ path }) => path === 'packages/api/src/app.ts'))
+  const unchanged = await calibrateRepository(context, {
+    ifStale: true,
+    maximumCases: 20,
+  })
+  assert.equal(unchanged.status, 'unchanged')
+  map.concepts[0].description = 'Authentication and repository identity.'
+  await writeJson(mapPath, map)
+  const stale = await readCalibration(context)
+  assert.equal(stale.available, false)
+  assert.equal(stale.reason, 'repository-changed')
+  context.config.calibration.auto = true
+  const recalibratedPack = await createContextPack(context, 'authentication', { budget: 500 })
+  assert.equal(recalibratedPack.strategy, 'gated-mapped')
+  assert.equal((await readCalibration(context)).fresh, true)
+  const output = []
+  const exitCode = await runCli([
+    '--root', root, 'calibrate', '--if-stale', '--json',
+  ], {
+    stdout: { write: (value) => output.push(value) },
+    stderr: { write: (value) => output.push(value) },
+  })
+  assert.equal(exitCode, 0)
+  assert.match(output.join(''), /"status": "unchanged"/)
 })
 
 test('traverses workspace dependencies while retaining semantic domains', async (t) => {

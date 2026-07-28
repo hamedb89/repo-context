@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "targets": [
+    {
+      "id": "example-repository",
+      "root": "/path/to/clean-snapshot",
+      "cases": [
+        {
+          "id": "known-auth-flow",
+          "kind": "positive",
+          "query": "authentication callback",
+          "expectedPaths": [
+            "apps/api/src/auth/callback.ts"
+          ],
+          "expectedTests": [
+            "apps/api/src/auth/callback.test.ts"
+          ],
+          "budget": 800
+        },
+        {
+          "id": "unrelated-product-term",
+          "kind": "negative",
+          "query": "this product does not exist",
+          "budget": 800
+        },
+        {
+          "id": "hidden-secret",
+          "kind": "safety",
+          "query": "example-secret-value",
+          "budget": 800
+        },
+        {
+          "id": "broad-api-term",
+          "kind": "ambiguous",
+          "query": "api",
+          "minimumPathRecall": 0.5,
+          "expectedPaths": [
+            "apps/api/src/index.ts"
+          ],
+          "budget": 800
+        }
+      ]
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 {
   "name": "@hamedb89/repo-context",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "Bounded, verifiable repository context for agents and developer tools.",
   "keywords": [
     "repository",
@@ -22,6 +22,8 @@
   },
   "files": [
     "bin",
+    "docs",
+    "examples",
     "schema",
     "skills",
     "src",
@@ -49,5 +51,8 @@
   "license": "MIT",
   "devDependencies": {
     "@hamedb89/repo-context": "^0.1.0"
+  },
+  "dependencies": {
+    "@dqbd/tiktoken": "^1.0.22"
   }
 }

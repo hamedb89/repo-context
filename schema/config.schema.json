@@ -76,7 +76,19 @@
         "testsByDomain": { "type": "object" }
       }
     },
-    "benchmark": { "type": "object" }
+    "benchmark": { "type": "object" },
+    "calibration": {
+      "type": "object",
+      "properties": {
+        "artifactPath": { "type": ["string", "null"] },
+        "auto": { "type": "boolean" },
+        "maximumAgeHours": { "type": "number", "exclusiveMinimum": 0 },
+        "maximumCases": { "type": "integer", "minimum": 4 },
+        "minimumPositiveRecall": { "type": "number", "minimum": 0, "maximum": 1 },
+        "minimumNegativeAbstention": { "type": "number", "minimum": 0, "maximum": 1 }
+      },
+      "additionalProperties": false
+    }
   },
   "additionalProperties": false
 }

@@ -42,6 +42,14 @@ export const defaultConfig = Object.freeze({
     baselinePath: null,
     scenarios: [],
   },
+  calibration: {
+    artifactPath: null,
+    auto: false,
+    maximumAgeHours: 24,
+    maximumCases: 40,
+    minimumPositiveRecall: 0.8,
+    minimumNegativeAbstention: 0.9,
+  },
 })
 
 const merge = (base, override) => ({
@@ -58,6 +66,7 @@ const merge = (base, override) => ({
   usage: { ...base.usage, ...override.usage },
   commands: { ...base.commands, ...override.commands },
   benchmark: { ...base.benchmark, ...override.benchmark },
+  calibration: { ...base.calibration, ...override.calibration },
 })
 
 export const loadRepoContext = async (rootDirectory, options = {}) => {

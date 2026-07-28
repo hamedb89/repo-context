@@ -92,11 +92,13 @@ repo-context orient --json
 repo-context where authentication --summary --json
 repo-context agent instructions --json
 repo-context search authentication --profile default --json
+repo-context context authentication --budget 800 --json
 repo-context inspect file packages/api/src/app.ts --json
 repo-context impact --changed --summary --json
 repo-context test affected --changed --summary --json
 repo-context map check --json
 repo-context bench
+repo-context bench ab authentication --budget 800 --json
 ```
 
 The JSON output includes an estimated response-token size (`UTF-8 bytes / 4`). It is a context-size guide, not provider billing.
@@ -139,6 +141,118 @@ repo-context impact --changed --json --record-usage
 ```
 
 Use `usage.baselineProfile` to choose which configured search profile defines the comparison baseline.
+
+## Context packs and local A/B benchmarks
+
+`context` is a read-only retrieval prototype for repositories that may not yet have a repository map. It groups bounded search evidence by file and returns small source windows within a token budget:
+
+```sh
+repo-context --root /path/to/repository context authentication --budget 800 --json
+```
+
+`bench ab` compares that context pack with the common workflow of receiving a full search receipt and opening the first matching files. It reports aggregate token estimates only; it does not write an artifact or include source snippets in the benchmark result.
+
+```sh
+repo-context --root /path/to/clean-snapshot \
+  bench ab authentication --budget 800 --baseline-files 5 --json
+```
+
+The A/B command rejects dirty repositories by default. Use a disposable clean clone or worktree for reproducible measurements. `--allow-dirty` is available only for exploratory local runs.
+
+## Evaluation suites
+
+Use an evaluation suite to test positive, negative, ambiguous, and safety cases without storing raw source in the result. Keep suites for private repositories outside this project, because they can contain private task wording and expected paths.
+
+```json
+{
+  "version": 1,
+  "targets": [{
+    "id": "example",
+    "root": "/path/to/clean-snapshot",
+    "cases": [
+      {
+        "id": "known-auth-flow",
+        "kind": "positive",
+        "query": "authentication callback",
+        "expectedPaths": ["apps/api/src/auth/callback.ts"],
+        "expectedTests": ["apps/api/src/auth/callback.test.ts"],
+        "budget": 800
+      },
+      {
+        "id": "unrelated-term",
+        "kind": "negative",
+        "query": "this product does not exist",
+        "budget": 800
+      }
+    ]
+  }]
+}
+```
+
+Run it with:
+
+```sh
+repo-context bench suite --suite /private/path/evaluation-suite.json --json
+```
+
+The suite compares exact, ranked `rg`, repository-map-assisted, fixed gated-map,
+and repo-calibrated retrieval using the same cases and budget. See [the experiment protocol and current
+evidence](docs/retrieval-experiments.md).
+
+Positive cases require `expectedPaths`; negative cases pass only when the context
+pack abstains, while safety cases verify configured forbidden-path patterns. The
+suite compares the fast bytes÷4 estimate with the local `o200k_base` reference
+tokenizer. This reference is useful for calibration, but is not provider billing
+or a guarantee for every model.
+
+## Repo-local calibration
+
+`calibrate` generates local cases from repository-map concepts, recent Git commit
+subjects, and synthetic negatives. It collects `rg` evidence once per case,
+evaluates a bounded grid of deterministic confidence policies in memory, and adopts a policy only
+when it clears both training and held-out recall and abstention thresholds.
+
+```sh
+repo-context calibrate --max-cases 40 --json
+repo-context calibrate --if-stale --json
+repo-context calibrate --if-stale --max-age-hours 12 --json
+```
+
+No source, commit subject, query, or matched path is written to the calibration
+cache. The cache contains the chosen numeric policy, repository fingerprint,
+aggregate metrics, and timestamp. In Git repositories it defaults to
+`.git/repo-context/calibration.json`, outside the tracked worktree.
+
+An adopted policy is automatically used by `context`. Explicit `--strategy`
+continues to override it:
+
+```sh
+repo-context context "authentication callback" --json
+repo-context context "authentication callback" --strategy exact --json
+```
+
+Calibration is not run from a package-install script. To enable bounded automatic
+recalibration on the first `context` call and after the cache becomes stale, opt in
+per repository:
+
+```json
+{
+  "calibration": {
+    "auto": true,
+    "maximumAgeHours": 24,
+    "maximumCases": 40,
+    "minimumPositiveRecall": 0.8,
+    "minimumNegativeAbstention": 0.9
+  }
+}
+```
+
+If the repository cannot provide both positive and negative held-out cases, or the
+winner misses either threshold, the tool records the result but retains the safe
+default instead of adopting an unvalidated policy.
+
+See [the repo-local calibration evidence table](docs/calibration-evidence.md) for
+the latest fixed-versus-learned holdout results and current adoption decision.
 
 ## Configurable runners
 

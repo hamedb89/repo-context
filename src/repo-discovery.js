@@ -190,7 +190,7 @@ export const searchRepository = async (context, query, options = {}) => {
     })
   }
   const limit = options.limit ?? profile.limit
-  const map = await readRepoMap(context)
+  const map = options.domain ? await readRepoMap(context) : null
   const domain = options.domain
     ? map.domains.find(({ id }) => id === options.domain)
     : null

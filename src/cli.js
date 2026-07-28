@@ -7,9 +7,13 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import { benchmarkRepositoryQueries } from './benchmark.js'
+import { benchmarkContextPack } from './ab-benchmark.js'
+import { runEvaluationSuite } from './evaluation-suite.js'
 import { loadRepoContext } from './config.js'
 import { RepoContextError } from './errors.js'
 import { jsonWithTokenEstimate } from './output.js'
+import { createContextPack } from './context-pack.js'
+import { calibrateRepository } from './calibration.js'
 import { measureRepositorySavings, recordRepositorySavings } from './usage.js'
 import {
   compactDiscoveryResult,
@@ -38,6 +42,21 @@ const positiveInteger = (value, name, fallback) => {
   }
   return parsed
 }
+
+const nonNegativeInteger = (value, name, fallback) => {
+  if (value === undefined) return fallback
+  const parsed = Number(value)
+  if (!Number.isInteger(parsed) || parsed < 0) {
+    throw new RepoContextError(`${name} must be a non-negative integer.`, {
+      code: 'ARGUMENT_INVALID',
+    })
+  }
+  return parsed
+}
+
+const valuesAfter = (args, name) => args.flatMap((value, index) =>
+  value === name && args[index + 1] !== undefined ? [args[index + 1]] : [],
+)
 
 const positionalArgs = (args, valuedOptions) => {
   const values = []
@@ -73,6 +92,8 @@ Usage:
   repo-context agent instructions [--json]
   repo-context where <concept> [--summary] [--json]
   repo-context search <query> [--domain <id>] [--profile <name>] [--files] [--regex] [--rg-command] [--limit <count>] [--json]
+  repo-context context <query> [--profile <name>] [--strategy <name>] [--budget <tokens>] [--window <lines>] [--limit <count>] [--json]
+  repo-context calibrate [--if-stale] [--max-age-hours <hours>] [--max-cases <count>] [--json]
   repo-context skill print --format codex
   repo-context skill install --format codex --path <directory> [--force]
   repo-context inspect file <path> [--json]
@@ -81,6 +102,8 @@ Usage:
   repo-context map inspect <domain> [--json]
   repo-context map check [--json]
   repo-context bench [--runs <count>] [--warmup <count>] [--record-baseline]
+  repo-context bench ab <query> [--profile <name>] [--budget <tokens>] [--window <lines>] [--limit <count>] [--baseline-files <count>] [--expect <path>] [--allow-dirty] [--json]
+  repo-context bench suite --suite <path> [--budget <tokens>] [--window <lines>] [--limit <count>] [--baseline-files <count>] [--allow-dirty] [--json]
 
 Global options:
   --root <path>      Repository root (defaults to the current directory)
@@ -187,6 +210,43 @@ export const runCli = async (
       })
       text = `${data.confidence.toUpperCase()}: ${data.summary}`
       estimate = true
+    } else if (commandArgs[0] === 'context') {
+      const query = commandArgs[1]
+      if (!query) {
+        throw new RepoContextError('context requires a query.', {
+          code: 'ARGUMENT_REQUIRED',
+        })
+      }
+      command = 'context'
+      data = await createContextPack(context, query, {
+        profile: valueAfter(commandArgs, '--profile'),
+        strategy: valueAfter(commandArgs, '--strategy'),
+        budget: positiveInteger(valueAfter(commandArgs, '--budget'), '--budget', 800),
+        window: nonNegativeInteger(valueAfter(commandArgs, '--window'), '--window', 3),
+        limit: positiveInteger(valueAfter(commandArgs, '--limit'), '--limit', undefined),
+      })
+      text = `${data.confidence.toUpperCase()}: ${data.summary}`
+      estimate = true
+    } else if (commandArgs[0] === 'calibrate') {
+      command = 'calibrate'
+      data = await calibrateRepository(context, {
+        ifStale: commandArgs.includes('--if-stale'),
+        maximumAgeHours: positiveInteger(
+          valueAfter(commandArgs, '--max-age-hours'),
+          '--max-age-hours',
+          context.config.calibration.maximumAgeHours,
+        ),
+        maximumCases: positiveInteger(
+          valueAfter(commandArgs, '--max-cases'),
+          '--max-cases',
+          context.config.calibration.maximumCases,
+        ),
+      })
+      text = data.status === 'adopted'
+        ? `Calibration adopted after evaluating ${data.metrics.policiesEvaluated} policies.`
+        : data.status === 'unchanged'
+          ? 'Existing calibration is still fresh.'
+          : 'Calibration did not clear validation thresholds; using the safe default.'
     } else if (commandArgs[0] === 'inspect' && commandArgs[1] === 'file') {
       if (!commandArgs[2]) {
         throw new RepoContextError('inspect file requires a path.', {
@@ -277,6 +337,44 @@ export const runCli = async (
         ? `Repository map valid: ${data.domains} domains, ${data.landmarks} landmarks.`
         : `Repository map invalid: ${data.issues.length} issue(s).`
       if (!data.ok) exitCode = 2
+    } else if (commandArgs[0] === 'bench' && commandArgs[1] === 'suite') {
+      const suitePath = valueAfter(commandArgs, '--suite')
+      if (!suitePath) {
+        throw new RepoContextError('bench suite requires --suite <path>.', {
+          code: 'ARGUMENT_REQUIRED',
+        })
+      }
+      command = 'bench suite'
+      data = await runEvaluationSuite(resolve(context.rootDirectory, suitePath), {
+        budget: positiveInteger(valueAfter(commandArgs, '--budget'), '--budget', 800),
+        window: nonNegativeInteger(valueAfter(commandArgs, '--window'), '--window', 3),
+        limit: positiveInteger(valueAfter(commandArgs, '--limit'), '--limit', undefined),
+        baselineFiles: positiveInteger(valueAfter(commandArgs, '--baseline-files'), '--baseline-files', 5),
+        allowDirty: commandArgs.includes('--allow-dirty'),
+      })
+      text = data.decision.winner
+        ? `Evaluation suite complete: ${data.decision.winner} is eligible.`
+        : `Evaluation suite complete: no eligible strategy across ${data.totals.cases} cases.`
+      estimate = true
+    } else if (commandArgs[0] === 'bench' && commandArgs[1] === 'ab') {
+      const query = commandArgs[2]
+      if (!query) {
+        throw new RepoContextError('bench ab requires a query.', {
+          code: 'ARGUMENT_REQUIRED',
+        })
+      }
+      command = 'bench ab'
+      data = await benchmarkContextPack(context, query, {
+        profile: valueAfter(commandArgs, '--profile'),
+        budget: positiveInteger(valueAfter(commandArgs, '--budget'), '--budget', 800),
+        window: nonNegativeInteger(valueAfter(commandArgs, '--window'), '--window', 3),
+        limit: positiveInteger(valueAfter(commandArgs, '--limit'), '--limit', undefined),
+        baselineFiles: positiveInteger(valueAfter(commandArgs, '--baseline-files'), '--baseline-files', 5),
+        expectedPaths: valuesAfter(commandArgs, '--expect'),
+        allowDirty: commandArgs.includes('--allow-dirty'),
+      })
+      text = `A/B context benchmark complete: ${data.comparison.estimatedTokensSaved} estimated tokens saved.`
+      estimate = true
     } else if (commandArgs[0] === 'bench') {
       command = 'bench'
       data = await benchmarkRepositoryQueries(context, {
