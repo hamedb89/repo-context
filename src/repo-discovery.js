@@ -13,6 +13,7 @@ import {
   discoverWorkspaceBoundaries,
   inspectRepoMapDomain,
   readRepoMap,
+  workspaceGraph,
 } from './repo-map.js'
 
 const execFileAsync = promisify(execFile)
@@ -83,17 +84,19 @@ const resultEnvelope = async (context, command, subject, payload) => ({
 })
 
 export const orientRepository = async (context) => {
-  const [map, boundaries, source] = await Promise.all([
+  const [map, boundaries, source, health] = await Promise.all([
     readRepoMap(context),
     discoverWorkspaceBoundaries(context),
     repositorySourceState(context),
+    import('./repo-map.js').then(({ inspectRepoMap }) => inspectRepoMap(context)),
   ])
+  const invocation = context.config.commands.invocation
   return {
     schemaVersion: 1,
     command: 'orient',
     subject: 'repository',
     source,
-    confidence: boundaries.length > 0 ? 'verified' : 'advisory',
+    confidence: !health.ok ? 'stale' : boundaries.length > 0 ? 'verified' : 'advisory',
     summary: `${map.domains.length} mapped domain(s), ${boundaries.length} workspace boundary/boundaries.`,
     workspace: {
       roots: context.config.workspace.roots,
@@ -101,58 +104,27 @@ export const orientRepository = async (context) => {
     },
     map: {
       path: context.config.mapPath,
-      domains: map.domains.map(({ id, boundary, description }) => ({
+      domains: map.domains.map(({ id, boundaries: domainBoundaries, description }) => ({
         id,
-        boundary,
+        boundaries: domainBoundaries,
         description,
       })),
       concepts: (map.concepts ?? []).map(({ id, description }) => ({ id, description })),
     },
     capabilities: ['where', 'search', 'inspect file', 'impact', 'test affected', 'map inspect', 'map check'],
     nextActions: [
-      { command: 'repo-context search <query> --json', reason: 'Find bounded source evidence.' },
-      { command: 'repo-context where <concept> --json', reason: 'Resolve a curated product concept.' },
-      { command: 'repo-context impact --changed --json', reason: 'Select affected domains and verification.' },
+      { command: `${invocation} search <query> --json`, reason: 'Find bounded source evidence.' },
+      { command: `${invocation} where <concept> --json`, reason: 'Resolve a curated product concept.' },
+      { command: `${invocation} impact --changed --json`, reason: 'Select affected domains and verification.' },
     ],
     evidence: [{ kind: 'repository-map', path: context.config.mapPath, exists: true }],
+    health: { config: 'verified', map: health.ok ? 'verified' : 'stale', issues: health.issues },
     truncated: false,
   }
 }
 
 export const agentInstructions = async (context) => {
-  const [map, source] = await Promise.all([
-    readRepoMap(context),
-    repositorySourceState(context),
-  ])
-  return {
-    schemaVersion: 1,
-    command: 'agent instructions',
-    subject: 'repository-agent',
-    source,
-    confidence: 'verified',
-    summary: `Use the repository map before broad exploration (${map.domains.length} mapped domain(s)).`,
-    map: {
-      path: context.config.mapPath,
-      domains: map.domains.length,
-      concepts: (map.concepts ?? []).length,
-    },
-    capabilities: ['where', 'search', 'inspect file', 'impact', 'test affected', 'map inspect', 'map check'],
-    workflow: {
-      knownConcept: 'repo-context where <concept> --summary --json',
-      unknownTerm: 'repo-context search <query> --json',
-      file: 'repo-context inspect file <path> --json',
-      changedFiles: 'repo-context impact --changed --summary --json',
-      verification: 'repo-context test affected --changed --summary --json',
-      domain: 'repo-context map inspect <domain> --json',
-    },
-    policy: [
-      'Start with a focused repository-context query; do not load the full map unless needed.',
-      'Treat command evidence as current only for the reported source commit and dirty fingerprint.',
-      'Use impact or test affected before selecting verification commands for a change.',
-    ],
-    evidence: [{ kind: 'repository-map', path: context.config.mapPath, exists: true }],
-    truncated: false,
-  }
+  return orientRepository(context)
 }
 
 const ensureWithinRepository = (context, candidate) => {
@@ -179,6 +151,9 @@ export const inspectRepositoryFile = async (context, candidate) => {
     })
   }
   const map = await readRepoMap(context)
+  const workspace = [...map.workspaces]
+    .sort((left, right) => right.path.length - left.path.length)
+    .find(({ path: boundary }) => path === boundary || path.startsWith(`${boundary}/`))
   const domain = domainForFile(map.domains, path)
   const landmarks = map.domains.flatMap((entry) => entry.landmarks
     .filter((landmark) => landmark.path === path)
@@ -193,13 +168,14 @@ export const inspectRepositoryFile = async (context, candidate) => {
       ? `File belongs to the ${domain.id} domain.`
       : 'File has no mapped domain boundary.',
     file: { path, bytes: Buffer.byteLength(source, 'utf8'), lines: source.split(/\r?\n/).length },
+    workspace: workspace ? { id: workspace.id, path: workspace.path } : null,
     domain: domain ? { id: domain.id, boundary: domain.boundary } : null,
     landmarks,
     markers,
     evidence: [{ kind: 'file', path, exists: true }],
     nextActions: domain
       ? [{ command: renderCommand(context, context.config.commands.mapInspect, { domain: domain.id }), reason: 'Inspect mapped dependencies and landmarks.' }]
-      : [{ command: `repo-context search ${shellQuote(path)} --json`, reason: 'Find related bounded evidence.' }],
+      : [{ command: `${context.config.commands.invocation} search ${shellQuote(path)} --json`, reason: 'Find related bounded evidence.' }],
     truncated: false,
   })
 }
@@ -214,14 +190,32 @@ export const searchRepository = async (context, query, options = {}) => {
     })
   }
   const limit = options.limit ?? profile.limit
+  const map = await readRepoMap(context)
+  const domain = options.domain
+    ? map.domains.find(({ id }) => id === options.domain)
+    : null
+  if (options.domain && !domain) {
+    throw new RepoContextError(`Unknown repository map domain "${options.domain}".`, {
+      code: 'REPO_MAP_DOMAIN_UNKNOWN',
+      data: { availableDomains: map.domains.map(({ id }) => id) },
+    })
+  }
+  const roots = domain
+    ? (profile.roots ?? []).flatMap((root) => domain.boundaries
+      .map((boundary) => boundary.startsWith(root) || root.startsWith(boundary) ? boundary : null)
+      .filter(Boolean))
+    : profile.roots ?? context.config.commands.fallbackSearchRoots
   const ignoredPaths = [...new Set([
     ...context.config.source.ignoredPaths,
     ...(profile.ignoredPaths ?? []),
   ])]
   const args = [
     '-n', '-i', '--no-heading', '--color', 'never', '--max-count', String(limit),
+    ...(options.regex ? [] : ['--fixed-strings']),
     ...ignoredPaths.flatMap((path) => ['-g', `!${path}`, '-g', `!${path}/**`]),
-    '--', query, ...(profile.roots ?? context.config.commands.fallbackSearchRoots),
+    ...(profile.include ?? []).flatMap((glob) => ['-g', glob]),
+    ...(profile.exclude ?? []).flatMap((glob) => ['-g', `!${glob}`]),
+    '--', query, ...roots,
   ]
   let stdout = ''
   try {
@@ -231,9 +225,21 @@ export const searchRepository = async (context, query, options = {}) => {
     }))
   } catch (error) {
     if (error?.code === 1) stdout = error.stdout ?? ''
-    else {
+    else if (error?.code === 2 && options.regex) {
+      throw new RepoContextError('Search regular expression is invalid.', {
+        code: 'SEARCH_QUERY_INVALID',
+        data: { query },
+      })
+    }
+    else if (error?.code === 'ENOENT') {
       throw new RepoContextError('Bounded search requires ripgrep (rg).', {
         code: 'SEARCH_UNAVAILABLE',
+      })
+    }
+    else {
+      throw new RepoContextError('Bounded search could not run.', {
+        code: 'SEARCH_FAILED',
+        data: { message: error instanceof Error ? error.message : String(error) },
       })
     }
   }
@@ -247,11 +253,14 @@ export const searchRepository = async (context, query, options = {}) => {
   return resultEnvelope(context, 'search', query, {
     confidence: 'verified',
     summary: `${matches.length} bounded match(es) in profile "${profileName}".`,
-    query: { value: query, profile: profileName, roots: profile.roots, ignoredPaths, limit },
-    matches,
+    query: { value: query, profile: profileName, domain: options.domain ?? null, roots, ignoredPaths, limit, regex: Boolean(options.regex) },
+    matches: options.files
+      ? [...new Set(matches.map(({ path }) => path))].map((path) => ({ path }))
+      : matches,
+    ...(options.rgCommand ? { rgCommand: ['rg', ...args] } : {}),
     evidence: matches.map(({ path, line }) => ({ kind: 'search-match', path, line })),
-    nextActions: matches.slice(0, 5).map(({ path }) => ({
-      command: `repo-context inspect file ${shellQuote(path)} --json`,
+    nextActions: [...new Set(matches.map(({ path }) => path))].slice(0, 5).map((path) => ({
+      command: `${context.config.commands.invocation} inspect file ${shellQuote(path)} --json`,
       reason: 'Inspect a matching file in repository context.',
     })),
     truncated: allMatches.length > matches.length,
@@ -265,7 +274,11 @@ const renderTemplate = (template, values) =>
   )
 
 const renderCommand = (context, template, values = {}) =>
-  renderTemplate(template, { runner: context.config.commands.runner, ...values })
+  renderTemplate(template, {
+    invocation: context.config.commands.invocation,
+    runner: context.config.commands.runner,
+    ...values,
+  })
 
 export const repoConceptSuggestions = async (context) => {
   const manifest = await readRepoMap(context)
@@ -301,7 +314,7 @@ export const whereRepositoryConcept = async (context, value) => {
       evidence: [],
       suggestions,
       nextActions: [{
-        command: `rg -n -i -- ${shellQuote(value)} ${roots}`,
+        command: `${context.config.commands.invocation} search ${shellQuote(value)} --json`,
         reason: 'Fall back to a bounded repository search.',
       }],
       truncated: false,
@@ -359,10 +372,9 @@ const normalizeFiles = (context, files) =>
 
 const domainForFile = (domains, file) =>
   [...domains]
+    .flatMap((domain) => domain.boundaries.map((boundary) => ({ ...domain, boundary })))
     .sort((left, right) => right.boundary.length - left.boundary.length)
-    .find((domain) =>
-      file === domain.boundary || file.startsWith(`${domain.boundary}/`)
-    )
+    .find((domain) => file === domain.boundary || file.startsWith(`${domain.boundary}/`))
 
 const discoveryConfidence = async (context, affected, unknownFiles) => {
   const inspected = await Promise.all(
@@ -388,13 +400,13 @@ const matchesRule = (rule, directDomainIds, normalizedFiles) => {
 }
 
 export const impactRepository = async (context, options = {}) => {
-  const manifest = await readRepoMap(context)
+  const { map: manifest, workspaces } = await workspaceGraph(context)
   const changed = options.changed ?? false
   const inputFiles = changed
     ? await changedFiles(context)
     : options.files ?? []
   const normalizedFiles = normalizeFiles(context, inputFiles)
-  const directDomainIds = new Set()
+  const directWorkspaceIds = new Set()
   const unknownFiles = []
   if (options.domainId) {
     if (!manifest.domains.some(({ id }) => id === options.domainId)) {
@@ -404,49 +416,59 @@ export const impactRepository = async (context, options = {}) => {
           code: 'REPO_MAP_DOMAIN_UNKNOWN',
           data: { availableDomains: manifest.domains.map(({ id }) => id) },
         },
-      )
+        )
     }
-    directDomainIds.add(options.domainId)
+    for (const workspace of workspaces.filter(({ domain }) => domain === options.domainId)) {
+      directWorkspaceIds.add(workspace.id)
+    }
   }
   for (const file of normalizedFiles) {
-    const domain = domainForFile(manifest.domains, file)
-    if (domain) directDomainIds.add(domain.id)
+    const workspace = [...workspaces]
+      .sort((left, right) => right.path.length - left.path.length)
+      .find(({ path }) => file === path || file.startsWith(`${path}/`))
+    if (workspace) directWorkspaceIds.add(workspace.id)
     else unknownFiles.push(file)
   }
 
-  const dependentsByDomain = new Map(
-    manifest.domains.map(({ id }) => [id, []]),
+  const dependentsByWorkspace = new Map(
+    workspaces.map(({ id }) => [id, []]),
   )
-  for (const domain of manifest.domains) {
-    for (const dependency of domain.dependsOn) {
-      dependentsByDomain.get(dependency)?.push(domain.id)
+  for (const workspace of workspaces) {
+    for (const dependency of workspace.dependencyIds) {
+      dependentsByWorkspace.get(dependency)?.push(workspace.id)
     }
   }
   const reasons = new Map(
-    [...directDomainIds].map((id) => [id, { kind: 'direct', via: null }]),
+    [...directWorkspaceIds].map((id) => [id, { kind: 'changed-file', via: null }]),
   )
-  const queue = [...directDomainIds]
+  const queue = [...directWorkspaceIds]
   while (queue.length > 0) {
     const current = queue.shift()
     if (!current) continue
-    for (const dependent of dependentsByDomain.get(current) ?? []) {
+    for (const dependent of dependentsByWorkspace.get(current) ?? []) {
       if (reasons.has(dependent)) continue
       reasons.set(dependent, { kind: 'dependent', via: current })
       queue.push(dependent)
     }
   }
-  const affected = [...reasons].flatMap(([id, reason]) => {
-    const domain = manifest.domains.find((candidate) => candidate.id === id)
-    return domain ? [{ id, path: domain.boundary, reason }] : []
+  const affected = [...reasons].flatMap(([workspaceId, reason]) => {
+    const workspace = workspaces.find(({ id }) => id === workspaceId)
+    return workspace ? [{
+      id: workspace.domain,
+      workspace: workspace.id,
+      domain: workspace.domain,
+      path: workspace.path,
+      reason,
+    }] : []
   })
-  const direct = affected.filter(({ reason }) => reason.kind === 'direct')
+  const direct = affected.filter(({ reason }) => reason.kind === 'changed-file')
   const testDomainIds = new Set(
     affected
       .filter(({ reason }) =>
-        reason.kind === 'direct'
-        || (reason.via !== null && directDomainIds.has(reason.via))
+        reason.kind === 'changed-file'
+        || (reason.via !== null && directWorkspaceIds.has(reason.via))
       )
-      .map(({ id }) => id),
+      .map(({ domain }) => domain),
   )
   const testCommands = [...new Set(
     [...testDomainIds].flatMap((id) =>
@@ -457,19 +479,19 @@ export const impactRepository = async (context, options = {}) => {
   if (
     testCommands.length === 0
     && context.config.commands.fallbackTest
-    && (normalizedFiles.length > 0 || directDomainIds.size > 0)
+    && (normalizedFiles.length > 0 || directWorkspaceIds.size > 0)
   ) {
     testCommands.push(renderCommand(context, context.config.commands.fallbackTest))
   }
   const generatedArtifacts = [...new Set(
     context.config.commands.verificationRules
-      .filter((rule) => matchesRule(rule, directDomainIds, normalizedFiles))
+      .filter((rule) => matchesRule(rule, testDomainIds, normalizedFiles))
       .flatMap((rule) => rule.commands.map((command) => renderCommand(context, command))),
   )]
   const allCommands = [...new Set([...testCommands, ...generatedArtifacts])]
   const confidence = await discoveryConfidence(
     context,
-    affected,
+    [...new Map(affected.map(({ domain }) => [domain, { id: domain }])).values()],
     unknownFiles,
   )
   const limit = options.limit ?? 80
@@ -477,7 +499,7 @@ export const impactRepository = async (context, options = {}) => {
   const command = options.command ?? 'impact'
   const summary = command === 'test affected'
     ? `${testCommands.length} affected-test command(s) selected with ${confidence} confidence.`
-    : `${direct.length} direct domain(s), ${affected.length - direct.length} dependent domain(s), ${allCommands.length} verification command(s).`
+    : `${direct.length} direct workspace(s), ${affected.length - direct.length} dependent workspace(s), ${allCommands.length} verification command(s).`
   return resultEnvelope(
     context,
     command,
@@ -498,9 +520,10 @@ export const impactRepository = async (context, options = {}) => {
         commands: testCommands,
         rationale: 'Tests cover directly changed domains and their immediate dependents.',
       },
-      evidence: boundedAffected.map(({ id, path, reason }) => ({
+      evidence: boundedAffected.map(({ workspace, domain, path, reason }) => ({
         kind: reason.kind,
-        domain: id,
+        workspace,
+        domain,
         path,
         via: reason.via,
       })),

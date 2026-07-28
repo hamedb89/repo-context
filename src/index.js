@@ -24,6 +24,7 @@ export {
   inspectRepoMapDomain,
   readRepoMap,
   repoMapDomainSuggestions,
+  workspaceGraph,
 } from './repo-map.js'
 export { measureRepositorySavings, recordRepositorySavings } from './usage.js'
 export { runCli } from './cli.js'

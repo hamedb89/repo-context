@@ -21,6 +21,33 @@ const normalizeConcept = (value) =>
 const marker = (context, kind, value) =>
   `@${context.config.markers.prefix}:${kind} ${value}`
 
+const normalizeMap = (parsed) => {
+  const domains = parsed.domains.map((domain) => {
+    const boundaries = domain.boundaries ?? (domain.boundary ? [domain.boundary] : [])
+    return {
+      ...domain,
+      boundary: boundaries[0] ?? null,
+      boundaries,
+      dependsOn: domain.dependsOn ?? [],
+      landmarks: domain.landmarks ?? [],
+    }
+  })
+  const domainByBoundary = new Map(
+    domains.flatMap((domain) => domain.boundaries.map((path) => [path, domain.id])),
+  )
+  const authored = parsed.workspaces ?? []
+  const workspaces = authored.length > 0
+    ? authored.map((workspace) => ({ ...workspace, dependsOn: workspace.dependsOn ?? [] }))
+    : domains.flatMap((domain) => domain.boundaries.map((path, index) => ({
+      id: domain.boundaries.length === 1 ? domain.id : `${domain.id}:${index + 1}`,
+      path,
+      domain: domain.id,
+      dependsOn: [],
+      legacy: true,
+    })))
+  return { ...parsed, domains, workspaces, domainByBoundary }
+}
+
 export const readRepoMap = async (context) => {
   const path = resolve(context.rootDirectory, context.config.mapPath)
   let parsed
@@ -37,7 +64,50 @@ export const readRepoMap = async (context) => {
       code: 'REPO_MAP_INVALID',
     })
   }
-  return parsed
+  const normalized = normalizeMap(parsed)
+  if (normalized.domains.some(({ boundaries }) => boundaries.length === 0)) {
+    throw new RepoContextError('Each repository map domain needs boundary or boundaries.', {
+      code: 'REPO_MAP_INVALID',
+    })
+  }
+  return normalized
+}
+
+export const workspaceGraph = async (context) => {
+  const [map, discovered] = await Promise.all([
+    readRepoMap(context),
+    discoverWorkspaceBoundaries(context),
+  ])
+  const discoveredByPath = new Map(discovered.map((workspace) => [workspace.path, workspace]))
+  const byPackageName = new Map(
+    discovered.filter(({ packageName }) => packageName).map((workspace) => [workspace.packageName, workspace.path]),
+  )
+  const workspaceByPath = new Map(map.workspaces.map((workspace) => [workspace.path, workspace]))
+  const workspaces = map.workspaces.map((workspace) => {
+    const live = discoveredByPath.get(workspace.path)
+    const manifestDependencies = live?.localDependencyNames
+      ?.map((name) => byPackageName.get(name))
+      .filter(Boolean)
+      .map((path) => workspaceByPath.get(path)?.id)
+      .filter(Boolean) ?? []
+    const declaredDomainDependencies = map.domains
+      .find(({ id }) => id === workspace.domain)?.dependsOn ?? []
+    const domainWorkspaceDependencies = declaredDomainDependencies.flatMap((domainId) =>
+      map.workspaces.filter((candidate) => candidate.domain === domainId).map(({ id }) => id),
+    )
+    return {
+      ...workspace,
+      packageName: live?.packageName ?? null,
+      discovered: live !== undefined,
+      dependencyIds: [...new Set([
+        ...workspace.dependsOn,
+        ...domainWorkspaceDependencies,
+        ...manifestDependencies,
+      ])],
+      dependencyEvidence: manifestDependencies.length > 0 ? 'workspace-manifest' : 'declared',
+    }
+  })
+  return { map, workspaces, discovered }
 }
 
 export const repoMapDomainSuggestions = async (context) => {
@@ -302,7 +372,7 @@ export const inspectRepoMapDomain = async (context, domainId) => {
   }
 }
 
-const search = async (context, query, exactMarker = false) => {
+const search = async (context, query, exactMarker = false, roots = context.config.workspace.roots) => {
   const startedAt = performance.now()
   try {
     const { stdout } = await execFileAsync(
@@ -314,7 +384,7 @@ const search = async (context, query, exactMarker = false) => {
         query,
         '--glob',
         '!**/Generated/**',
-        ...context.config.workspace.roots,
+        ...(roots.length > 0 ? roots : ['.']),
       ],
       { cwd: context.rootDirectory, maxBuffer: 10 * 1024 * 1024 },
     )
@@ -338,8 +408,9 @@ const measureMarkerLookups = async (context, domains) => {
       context,
       `^// @${context.config.markers.prefix}:domain ${escaped}$`,
       true,
+      domain.boundaries,
     )
-    const plain = await search(context, domain.id)
+    const plain = await search(context, domain.id, false, domain.boundaries)
     samples.push({
       domain: domain.id,
       taggedDurationMs: tagged.durationMs,
@@ -388,19 +459,38 @@ export const inspectRepoMap = async (context) => {
       })
     }
     domainIds.add(domain.id)
-    if (mappedBoundaries.has(domain.boundary)) {
-      issues.push({
-        code: 'DUPLICATE_BOUNDARY',
-        message: `Boundary "${domain.boundary}" is mapped more than once.`,
-      })
+    for (const boundary of domain.boundaries) {
+      if (mappedBoundaries.has(boundary)) {
+        issues.push({
+          code: 'DUPLICATE_BOUNDARY',
+          message: `Boundary "${boundary}" is mapped more than once.`,
+        })
+      }
+      mappedBoundaries.set(boundary, domain.id)
     }
-    mappedBoundaries.set(domain.boundary, domain.id)
     for (const dependency of domain.dependsOn) {
       if (!map.domains.some(({ id }) => id === dependency)) {
         issues.push({
           code: 'UNKNOWN_DEPENDENCY',
           message: `Domain "${domain.id}" depends on unknown domain "${dependency}".`,
         })
+      }
+    }
+  }
+  const workspaceIds = new Set()
+  for (const workspace of map.workspaces) {
+    if (workspaceIds.has(workspace.id)) {
+      issues.push({ code: 'DUPLICATE_WORKSPACE', path: workspace.path, message: `Workspace "${workspace.id}" is declared more than once.` })
+    }
+    workspaceIds.add(workspace.id)
+    if (!domainIds.has(workspace.domain)) {
+      issues.push({ code: 'UNKNOWN_WORKSPACE_DOMAIN', path: workspace.path, message: `Workspace "${workspace.id}" belongs to unknown domain "${workspace.domain}".` })
+    } else if (mappedBoundaries.get(workspace.path) !== workspace.domain) {
+      issues.push({ code: 'WORKSPACE_DOMAIN_MISMATCH', path: workspace.path, message: `Workspace "${workspace.id}" is not represented by its domain boundaries.` })
+    }
+    for (const dependency of workspace.dependsOn) {
+      if (!map.workspaces.some(({ id }) => id === dependency)) {
+        issues.push({ code: 'UNKNOWN_WORKSPACE_DEPENDENCY', path: workspace.path, message: `Workspace "${workspace.id}" depends on unknown workspace "${dependency}".` })
       }
     }
   }
@@ -494,8 +584,8 @@ export const inspectRepoMap = async (context) => {
     boundaryCoveragePercent: workspaceBoundaries.length === 0
       ? 100
       : rounded(coveredBoundaries / workspaceBoundaries.length * 100),
-    dependencies: map.domains.reduce(
-      (total, domain) => total + domain.dependsOn.length,
+    dependencies: map.workspaces.reduce(
+      (total, workspace) => total + workspace.dependsOn.length,
       0,
     ),
     concepts: map.concepts?.length ?? 0,

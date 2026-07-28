@@ -20,6 +20,8 @@ export const measureRepositorySavings = async (context, receipt) => {
   const args = [
     '--files',
     ...ignoredPaths.flatMap((path) => ['-g', `!${path}`, '-g', `!${path}/**`]),
+    ...(profile.include ?? []).flatMap((glob) => ['-g', glob]),
+    ...(profile.exclude ?? []).flatMap((glob) => ['-g', `!${glob}`]),
     ...(profile.roots ?? context.config.commands.fallbackSearchRoots),
   ]
   let paths = []

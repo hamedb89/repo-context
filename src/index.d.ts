@@ -12,6 +12,8 @@ export type RepoContextConfig = {
     profiles: Record<string, {
       roots?: string[]
       ignoredPaths?: string[]
+      include?: string[]
+      exclude?: string[]
       limit?: number
     }>
   }
@@ -20,6 +22,7 @@ export type RepoContextConfig = {
     baselineProfile: string
   }
   commands: {
+    invocation: string
     runner: string
     mapInspect: string
     mapCheck: string
@@ -49,10 +52,17 @@ export type RepoContext = {
 export type RepoLandmark = { path: string; role: string; flows: string[] }
 export type RepoDomain = {
   id: string
-  boundary: string
+  boundary: string | null
+  boundaries: string[]
   description: string
   dependsOn: string[]
   landmarks: RepoLandmark[]
+}
+export type RepoWorkspace = {
+  id: string
+  path: string
+  domain: string
+  dependsOn: string[]
 }
 export type RepoConcept = {
   id: string
@@ -64,7 +74,7 @@ export type RepoConcept = {
   flows?: string[]
   tests?: string[]
 }
-export type RepoMap = { version: 1; domains: RepoDomain[]; concepts?: RepoConcept[] }
+export type RepoMap = { version: 1; domains: RepoDomain[]; workspaces: RepoWorkspace[]; concepts?: RepoConcept[] }
 export type RepoMapIssue = { code: string; message: string; path?: string }
 export type WorkspaceBoundary = {
   path: string
@@ -148,6 +158,7 @@ export function loadRepoContext(rootDirectory: string, options?: { configPath?: 
 export function readRepoMap(context: RepoContext): Promise<RepoMap>
 export function repoMapDomainSuggestions(context: RepoContext): Promise<Array<{ value: string; description: string }>>
 export function discoverWorkspaceBoundaries(context: RepoContext): Promise<WorkspaceBoundary[]>
+export function workspaceGraph(context: RepoContext): Promise<any>
 export function inspectRepoMapDomain(context: RepoContext, domainId: string): Promise<RepoMapDomainInspection>
 export function inspectRepoMap(context: RepoContext): Promise<RepoMapInspection>
 export function repositorySourceState(context: RepoContext): Promise<any>

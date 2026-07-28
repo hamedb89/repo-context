@@ -27,9 +27,10 @@ export const defaultConfig = Object.freeze({
     baselineProfile: 'default',
   },
   commands: {
+    invocation: 'repo-context',
     runner: 'npm',
-    mapInspect: 'repo-context map inspect {domain} --json',
-    mapCheck: 'repo-context map check --json',
+    mapInspect: '{invocation} map inspect {domain} --json',
+    mapCheck: '{invocation} map check --json',
     fallbackSearchRoots: ['apps', 'packages', 'docs'],
     fallbackTest: null,
     testsByDomain: {},

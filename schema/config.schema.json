@@ -49,6 +49,8 @@
             "properties": {
               "roots": { "type": "array", "items": { "type": "string" } },
               "ignoredPaths": { "type": "array", "items": { "type": "string" } },
+              "include": { "type": "array", "items": { "type": "string" } },
+              "exclude": { "type": "array", "items": { "type": "string" } },
               "limit": { "type": "integer", "minimum": 1 }
             },
             "additionalProperties": false
@@ -68,6 +70,7 @@
     "commands": {
       "type": "object",
       "properties": {
+        "invocation": { "type": "string", "minLength": 1 },
         "runner": { "type": "string", "minLength": 1 }
       }
     },

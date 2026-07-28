@@ -3,6 +3,8 @@
 // @repo:flow command-dispatch
 
 import { resolve } from 'node:path'
+import { mkdir, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 
 import { benchmarkRepositoryQueries } from './benchmark.js'
 import { loadRepoContext } from './config.js'
@@ -50,13 +52,29 @@ const positionalArgs = (args, valuedOptions) => {
   return values
 }
 
+const codexSkill = (invocation) => `---
+name: repo-context
+description: Use bounded repository-context queries before broad exploration or verification decisions.
+---
+
+# Repository context
+
+For repository-scoped work, start with:
+
+\`${invocation} orient --summary --json\`
+
+Follow returned next actions exactly. Use scoped repository-context queries before broad search. Re-run queries when the reported source commit or dirty fingerprint changes.
+`
+
 const help = `repo-context
 
 Usage:
-  repo-context orient [--json]
+  repo-context orient [--summary] [--json]
   repo-context agent instructions [--json]
   repo-context where <concept> [--summary] [--json]
-  repo-context search <query> [--profile <name>] [--limit <count>] [--json]
+  repo-context search <query> [--domain <id>] [--profile <name>] [--files] [--regex] [--rg-command] [--limit <count>] [--json]
+  repo-context skill print --format codex
+  repo-context skill install --format codex --path <directory> [--force]
   repo-context inspect file <path> [--json]
   repo-context impact <files...> [--changed] [--domain <id>] [--limit <count>]
   repo-context test affected <files...> [--changed] [--domain <id>]
@@ -109,11 +127,35 @@ export const runCli = async (
     if (commandArgs[0] === 'orient') {
       command = 'orient'
       data = await orientRepository(context)
-      text = `${data.confidence.toUpperCase()}: ${data.summary}`
+      if (summary) {
+        data = {
+          source: data.source,
+          health: data.health,
+          domains: data.map.domains.map(({ id }) => id),
+          profiles: Object.keys(context.config.search.profiles),
+          capabilities: data.capabilities,
+          workflow: {
+            knownConcept: `${context.config.commands.invocation} where <concept> --summary --json`,
+            changedFiles: `${context.config.commands.invocation} impact --changed --summary --json`,
+          },
+        }
+      }
+      text = `${data.health.map.toUpperCase()}: repository bootstrap receipt`
     } else if (commandArgs[0] === 'agent' && commandArgs[1] === 'instructions') {
       command = 'agent instructions'
       data = await agentInstructions(context)
-      text = `${data.confidence.toUpperCase()}: ${data.summary}`
+      data = {
+        source: data.source,
+        health: data.health,
+        domains: data.map.domains.map(({ id }) => id),
+        profiles: Object.keys(context.config.search.profiles),
+        capabilities: data.capabilities,
+        workflow: {
+          knownConcept: `${context.config.commands.invocation} where <concept> --summary --json`,
+          changedFiles: `${context.config.commands.invocation} impact --changed --summary --json`,
+        },
+      }
+      text = `${data.health.map.toUpperCase()}: repository bootstrap receipt`
     } else if (commandArgs[0] === 'where') {
       const concept = commandArgs[1]
       if (!concept) {
@@ -136,6 +178,10 @@ export const runCli = async (
       command = 'search'
       data = await searchRepository(context, query, {
         profile: valueAfter(commandArgs, '--profile'),
+        domain: valueAfter(commandArgs, '--domain'),
+        files: commandArgs.includes('--files'),
+        regex: commandArgs.includes('--regex'),
+        rgCommand: commandArgs.includes('--rg-command'),
         limit: positiveInteger(valueAfter(commandArgs, '--limit'), '--limit', undefined),
       })
       text = `${data.confidence.toUpperCase()}: ${data.summary}`
@@ -150,6 +196,35 @@ export const runCli = async (
       data = await inspectRepositoryFile(context, commandArgs[2])
       text = `${data.confidence.toUpperCase()}: ${data.summary}`
       estimate = true
+    } else if (commandArgs[0] === 'skill' && commandArgs[1] === 'print') {
+      if (valueAfter(commandArgs, '--format') !== 'codex') {
+        throw new RepoContextError('skill print requires --format codex.', { code: 'ARGUMENT_REQUIRED' })
+      }
+      command = 'skill print'
+      data = { format: 'codex', skill: codexSkill(context.config.commands.invocation) }
+      text = data.skill
+    } else if (commandArgs[0] === 'skill' && commandArgs[1] === 'install') {
+      if (valueAfter(commandArgs, '--format') !== 'codex' || !valueAfter(commandArgs, '--path')) {
+        throw new RepoContextError('skill install requires --format codex and --path <directory>.', { code: 'ARGUMENT_REQUIRED' })
+      }
+      const directory = resolve(context.rootDirectory, valueAfter(commandArgs, '--path'))
+      const destination = join(directory, 'repo-context', 'SKILL.md')
+      await mkdir(join(directory, 'repo-context'), { recursive: true })
+      try {
+        await writeFile(destination, codexSkill(context.config.commands.invocation), {
+          flag: commandArgs.includes('--force') ? 'w' : 'wx',
+        })
+      } catch (error) {
+        if (error?.code === 'EEXIST') {
+          throw new RepoContextError(`Skill already exists at ${destination}; use --force to replace it.`, {
+            code: 'SKILL_EXISTS', data: { destination },
+          })
+        }
+        throw error
+      }
+      command = 'skill install'
+      data = { format: 'codex', destination }
+      text = `Installed Codex skill at ${destination}`
     } else if (commandArgs[0] === 'impact') {
       command = 'impact'
       const files = positionalArgs(commandArgs.slice(1), new Set(['--domain', '--limit']))

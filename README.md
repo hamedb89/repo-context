@@ -107,6 +107,28 @@ Every JSON response has a versioned envelope: `schemaVersion`, `status`, `comman
 
 `orient --json` is the canonical first call. It reports the mapped domains, workspace boundaries, supported commands, and next bounded queries. `agent instructions --json` remains a compact compatibility-oriented bootstrap command for consuming skills.
 
+`orient --summary --json` is the compact bootstrap receipt. It validates map health before reporting `verified` confidence and contains only domain IDs, profiles, capabilities, source state, and configured follow-up commands.
+
+## Workspaces and semantic domains
+
+Domains may cover more than one workspace. Legacy maps can keep `boundary` and `dependsOn`; new maps use `boundaries` and optional `workspaces` for the dependency graph:
+
+```json
+{
+  "version": 1,
+  "workspaces": [
+    { "id": "planner-core", "path": "packages/planner-core", "domain": "planner" },
+    { "id": "web", "path": "apps/web", "domain": "web", "dependsOn": ["planner-core"] }
+  ],
+  "domains": [
+    { "id": "planner", "description": "Planning.", "boundaries": ["packages/planner-core"], "landmarks": [] },
+    { "id": "web", "description": "Web.", "boundaries": ["apps/web"], "landmarks": [] }
+  ]
+}
+```
+
+Impact traverses workspace dependencies first, then returns both `workspace` and `domain` in each affected result.
+
 Add `--measure-savings` to compare the core receipt with sending every file in the configured discovery-root profile. The result is an estimated context saving, not provider billing. Add `--record-usage` to append that receipt to `.repo-context/usage.jsonl` (configurable with `usage.artifactPath`).
 
 ```sh
@@ -131,6 +153,19 @@ Verification commands can use the `{runner}` placeholder. Configure `commands.ru
   }
 }
 ```
+
+Use `commands.invocation` to make every returned repository-context command pass through a repository façade, such as `"./bin/faaast context"`.
+
+## Skill commands
+
+Print a Codex skill that uses the configured invocation, or install it to an explicit directory:
+
+```sh
+repo-context skill print --format codex
+repo-context skill install --format codex --path .codex/skills
+```
+
+Installation refuses to overwrite an existing skill unless `--force` is supplied.
 
 ## Agent skills
 

@@ -134,15 +134,14 @@ test('resolves concepts and emits compact receipts', async (t) => {
   ])
 })
 
-test('returns compact bootstrap instructions for consuming agent skills', async (t) => {
+test('keeps agent instructions as an orient compatibility alias', async (t) => {
   const root = await fixture()
   t.after(() => rm(root, { recursive: true, force: true }))
   const context = await loadRepoContext(root)
   const result = await agentInstructions(context)
-  assert.equal(result.command, 'agent instructions')
-  assert.equal(result.map.domains, 3)
-  assert.equal(result.workflow.knownConcept, 'repo-context where <concept> --summary --json')
-  assert.match(result.policy[0], /focused repository-context query/)
+  assert.equal(result.command, 'orient')
+  assert.equal(result.map.domains.length, 3)
+  assert.equal(result.health.map, 'verified')
 })
 
 test('traces dependencies and selects configured verification commands', async (t) => {
@@ -195,4 +194,28 @@ test('orients, searches, and inspects files with bounded receipts', async (t) =>
   const savings = await measureRepositorySavings(context, { data: search })
   assert.equal(savings.available, true)
   assert.ok(savings.estimatedRepositoryTokens > savings.estimatedCoreReceiptTokens)
+})
+
+test('traverses workspace dependencies while retaining semantic domains', async (t) => {
+  const root = await fixture()
+  t.after(() => rm(root, { recursive: true, force: true }))
+  await writeJson(resolve(root, 'docs/architecture/repo-map.json'), {
+    version: 1,
+    workspaces: [
+      { id: 'planner-core', path: 'packages/contracts', domain: 'planner', dependsOn: [] },
+      { id: 'planner-calendar', path: 'packages/api', domain: 'planner', dependsOn: ['planner-core'] },
+      { id: 'web', path: 'apps/web', domain: 'web', dependsOn: ['planner-core'] },
+    ],
+    domains: [
+      { id: 'planner', description: 'Planning.', boundaries: ['packages/contracts', 'packages/api'], landmarks: [] },
+      { id: 'web', description: 'Web.', boundaries: ['apps/web'], landmarks: [] },
+    ],
+  })
+  const context = await loadRepoContext(root)
+  const result = await impactRepository(context, { files: ['packages/contracts/src/index.ts'] })
+  assert.deepEqual(result.direct.map(({ workspace }) => workspace), ['planner-core'])
+  assert.deepEqual(result.affected.map(({ workspace }) => workspace), [
+    'planner-core', 'planner-calendar', 'web',
+  ])
+  assert.equal(result.affected[1].domain, 'planner')
 })

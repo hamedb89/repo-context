@@ -31,9 +31,10 @@
     "baselineProfile": "implementation"
   },
   "commands": {
+    "invocation": "repo-context",
     "runner": "mise run",
-    "mapInspect": "repo-context map inspect {domain} --json",
-    "mapCheck": "repo-context map check --json",
+    "mapInspect": "{invocation} map inspect {domain} --json",
+    "mapCheck": "{invocation} map check --json",
     "fallbackSearchRoots": ["src", "test", "schema"],
     "fallbackTest": "{runner} test",
     "testsByDomain": {
