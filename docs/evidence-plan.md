@@ -20,17 +20,21 @@ starts.
 
 ## What is already known, and how far to trust it
 
-**The measurement instrumentation already exists.** Recall is recorded separately after
-discovery, after the gate, and after packing (`src/ab-benchmark.js:107-109`), and both
-runners aggregate all three (`src/evaluation-suite.js:171-179`,
-`src/falsification-suite.js:104-115`). What the pass/fail rules use is only the final
-number, so the stage-wise diagnosis is collected and then discarded.
+**Some measurement plumbing exists, but its stage labels are not trustworthy.** Recall is
+recorded as `discoveryPaths`, `selectedPaths`, and packed paths
+(`src/ab-benchmark.js:107-109`), and both runners aggregate all three. Those labels do
+not correspond to raw discovery, pre-cap gate selection, and packing: the first two
+already hide ranking and cap losses. Stage 2 replaces this diagnostic channel before any
+conclusion is drawn from it.
 
-**Human-free test cases already exist too.** `historyCases` in `src/calibration.js:192`
-turns each commit subject into a query and that commit's changed files into gold paths.
-It currently feeds policy fitting only. `splitCases` (`src/calibration.js:356`) splits by
-index against reverse-chronological `git log` output, so validation is the newest 20% and
-training is older — the correct temporal direction.
+**Human-free test cases exist, but the current calibration corpus is contaminated.**
+`historyCases` (`src/calibration.js:192`) turns a commit subject into a query and changed
+files into gold paths, then evaluates retrieval against the working tree at `HEAD`. That
+lets a change's newly added vocabulary appear in its own answer files. In addition,
+`splitCases` (`src/calibration.js:356`) sorts hashed IDs, not commit dates, so its
+validation split is a deterministic shuffle rather than a temporal holdout. These defects
+make the existing Git-history diagnostics unsuitable as evidence of retrieval quality or
+calibration improvement. They remain implementation-tuning signals only.
 
 **A spot measurement of packing headroom.** Running `createContextPack` directly over
 eight queries at budgets 400 / 800 / 1200 on this repository, using the `gated-mapped`
@@ -83,22 +87,31 @@ as `estimatedTokensSaved`. That treats "read the whole repository" as the counte
 `docs/calibration-evidence.md` wherever savings figures appear.
 
 **Steps.**
-1. Define the realistic counterfactual: what an agent does without the tool. Use two or
-   three targeted searches plus three whole-file reads as the default shape, and make the
-   file count configurable.
+1. Implement the pre-registered `targeted-rg-v1` counterfactual defined in
+   `docs/stage-0-modeled-baseline.md`. It performs exactly two deterministic searches and
+   reads exactly three whole files. Do not alter its shape after observing results.
 2. Add that as a second baseline alongside the existing one rather than replacing it, so
    historical entries stay interpretable. The result already carries a versioned label —
    `baseline: 'configured-search-roots-v1'` (`src/usage.js:52`) — so follow that
    convention and emit both under one `baselines` object rather than inventing a parallel
    field.
-3. Recompute every published savings number against the new baseline and annotate which
-   baseline each figure uses.
+3. Recompute a published savings number only when its original query and repository
+   snapshot are still available. Otherwise retire the figure rather than manufacturing a
+   replacement from a different state. Annotate every retained figure with its baseline.
+4. **Label the new figure as modeled, in the artifact itself.** The targeted-search
+   counterfactual is an assumption about agent behaviour, not an observation of one. Carry
+   a field such as `kind: 'modeled'` beside it, and state the assumed shape wherever the number is
+   published. Replacing an indefensible baseline with an unlabelled estimate would
+   reproduce the exact failure this plan exists to correct, only with better manners.
 
-**Acceptance.** A usage entry reports savings against both baselines, and no document
-quotes a savings percentage without naming its baseline.
+**Acceptance.** A usage entry reports savings against both baselines; no document quotes a
+savings percentage without naming its baseline; and every targeted-search figure is
+described as a modeled estimate rather than as observed end-to-end agent savings.
 
-**Kill gate.** If savings against the realistic baseline are negative or near zero, stop
-and reconsider the premise before doing anything else.
+**Kill gate.** Apply the fixed 20% reduction threshold in
+`docs/stage-0-modeled-baseline.md`: if `targeted-rg-v1` fails it, stop making a
+token-savings claim for that model. This does not end other product work: bounded
+retrieval, abstention, and privacy may still be valuable for reasons other than token cost.
 
 **Estimated size.** Half a day. No new dependencies, no new experiments.
 
@@ -115,21 +128,41 @@ the code to extract it already exists.
 **Files.** `src/calibration.js` (`historyCases`, `splitCases`), a new corpus-builder
 module, and a new CLI subcommand alongside the existing `bench` commands in `src/cli.js`.
 
+**Implementation ticket.** `docs/stage-1-corpus-builder.md` fixes the command shape,
+private-output rules, parent-snapshot handling, and exact treatment of added, deleted, and
+renamed files. Keep the existing suite format by emitting one target per parent snapshot.
+
 **Steps.**
 1. Extract the case-derivation logic from `historyCases` so it can run against an
    arbitrary repository path with an explicit commit limit, rather than only the
    configured context.
-2. Add a builder that takes a list of repository URLs and a date cutoff, clones each into
-   a disposable directory, and emits a suite file in the existing `version: 1` format
-   validated by `src/evaluation-suite.js:18`.
-3. Split by date, not by index: commits strictly before the cutoff become the tuning
-   corpus, commits on or after it become the evaluation corpus. Record the cutoff in the
-   suite file.
-4. Filter out commits that touch more than a handful of files — bulk refactors and merges
-   produce gold sets that are mostly noise. Make the threshold a parameter and record it.
-5. Choose at least three target repositories at deliberately different scales: roughly 50
+2. For every case, materialize the repository at the **parent** of the target commit and
+   run retrieval against that snapshot. A query derived from commit `C` must never search
+   `C` or `HEAD`, where the completed change can reveal its own answer.
+3. Derive paths from `git diff --name-status -M C^ C` and retain only paths available in
+   the parent snapshot: modified and deleted paths use their parent path; renamed paths
+   use their old parent path and record the new path only as private lineage metadata;
+   newly added paths are excluded because they did not yet exist. Exclude a case with no
+   remaining parent-visible gold path. Never use `--no-renames` for this corpus.
+4. Add a builder that takes a list of repository URLs and a date cutoff, creates disposable
+   snapshot worktrees, and emits a suite file in the existing `version: 1` format validated
+   by `src/evaluation-suite.js:18`. Persist only opaque snapshot fingerprints and suite
+   metadata, never the private snapshots or raw cases.
+5. Split by date, not by hash or index: commits strictly before the cutoff become the
+   tuning corpus, commits on or after it become the evaluation corpus. Record the cutoff
+   in the suite file. Any learned map or Git-derived relation used by an evaluation case
+   must be built only from commits before that cutoff; enforce the cutoff in code.
+6. Filter out merges and commits that touch more than a handful of files — bulk refactors
+   and merges produce gold sets that are mostly noise. Make the threshold a parameter and
+   record it.
+7. Choose at least three target repositories at deliberately different scales: roughly 50
    source files, roughly 500, and roughly 5,000. Prefer repositories with descriptive
    commit subjects.
+
+**Known proxy bias.** A commit subject is written after its author understands the work.
+It may be more specific or less useful than a real user request, so this corpus measures
+retrieval from developer change descriptions—not natural-language user reports. Report the
+limitation without assuming that it always inflates or deflates recall.
 
 **Acceptance.** `bench suite` runs end to end against a generated corpus, on at least
 three repositories, with no hand-written case anywhere in the file.
@@ -152,62 +185,106 @@ smaller case count. Measure one run before queuing the full ablation matrix in S
 
 **Goal.** Find out where gold files are actually being lost.
 
-**Why.** Mean positive recall sits below 0.80 (`docs/calibration-evidence.md:112`) and
-nobody has decomposed that number. Everything downstream depends on which stage is
-responsible. This is the highest information-per-hour step in the plan.
+**Why.** Historical recall diagnostics sit below 0.80, but their Git-history corpus is
+contaminated as described above and nobody has decomposed a trustworthy rerun. Everything
+downstream depends on which stage is responsible. This is the highest
+information-per-hour step in the plan once Stage 1 produces an honest corpus.
 
 **Files.** `src/ab-benchmark.js` (already computes the three stage recalls),
 `src/evaluation-suite.js`, `src/falsification-suite.js`.
 
+**This stage requires new instrumentation first. Do not attempt it against today's
+diagnostics.** The two arrays currently exposed cannot support a per-stage histogram, and
+the way they fail is biased toward one particular conclusion:
+
+- `discoveryCandidates` is assigned `ranked` (`src/task-retrieval.js:300`), which has
+  already passed the path penalty and its `score > 0` cut (line 268), been sorted, and
+  been sliced to the search limit of 40 (line 270). It is not the discovery set. A file
+  that was found but ranked 41st is indistinguishable from a file that was never matched.
+- `candidates` is assigned `selected` (line 301), which `selectGatedCandidates` produces
+  by applying the gate predicates and `.slice(0, policy.maximumFiles)` in a single
+  expression (lines 234-244). Only the post-cap result is returned, so a file rejected by
+  the gate is indistinguishable from a file that placed ninth.
+
+The consequence is that a bucket named *out-ranked* is empty by construction, and both
+*rank truncation at 40* and *cap truncation at 8* — which are **ordering** failures — get
+filed under *not discovered* and *gate rejected*, which a reader will interpret as
+ordering being irrelevant. That is the exact conclusion the kill gate below acts on, so
+the flawed instrument would have argued for closing out reranking work regardless of the
+truth. Fix the instrument before running it.
+
 **Steps.**
-1. For each positive case where a gold path never reaches the pack, classify it into
-   exactly one bucket:
-   - **not discovered** — absent from `diagnostics.discoveredPaths`
-   - **gate rejected** — present in discovered, absent from `diagnostics.selectedPaths`
-   - **out-ranked** — present in selected, but beyond `maximumFiles`
-   - **budget dropped** — present in selected and within the cap, but not in
-     `pack.snippets`
-2. Emit the four counts per repository and per budget as a first-class field in the suite
-   result, next to the existing recall means.
-3. Add the derived headroom figure explicitly:
-   `selected recall − packed recall`. It is currently a subtraction a reader has to do by
-   hand from `meanPositiveSelectedRecall` and `meanPositivePathRecall`.
-4. Run at budgets 400, 800, and 1200 to match the budgets already used elsewhere.
+1. Instrument `retrieveTaskCandidates` and `createContextPack` to emit the membership set
+   at every point where a candidate can be lost. Assign each missing gold path **exactly
+   one** terminal reason, at the earliest stage that dropped it:
 
-**Implementation traps.** All three of these produce plausible-looking wrong answers
-rather than errors, so check them before trusting a histogram.
+   | Terminal reason | Lost at | Source |
+   |---|---|---|
+   | `never-matched` | absent from the raw candidate map | `src/task-retrieval.js:251-258` |
+   | `penalized-out` | score fell to zero or below after the path penalty | line 268 |
+   | `rank-truncated` | scored, but below the search limit of 40 | line 270 |
+   | `global-gate-abstention` | a multi-concept gate decision rejected the case | line 229 |
+   | `gate-rejected` | failed a gate predicate | lines 234-243 |
+   | `cap-truncated` | passed the gate, but beyond `maximumFiles` | line 244 |
+   | `unreadable` | selected, but the file could not be read | `src/context-pack.js:127-132` |
+   | `budget-dropped` | readable, but packing stopped before it | `src/context-pack.js:143` |
 
-*The diagnostics object does not survive serialization.* `createContextPack` attaches it
-with `Object.defineProperty(..., { enumerable: false })` (`src/context-pack.js:156-162`).
-That is deliberate — `src/ab-benchmark.js:76` runs `JSON.stringify` over the pack to count
-tokens, and diagnostics must not inflate that count. The consequence is that the property
-is silently dropped by `JSON.stringify`, object spread, `structuredClone`, and any worker
-or cache boundary. If it goes missing, `src/ab-benchmark.js:108-109` falls back to
-`packPaths`, which makes discovery recall, selected recall, and packed recall identical —
-and the histogram then reports zero *not discovered* and zero *gate rejected* failures,
-attributing everything to ranking and budget. Assert `pack.diagnostics` is present and
-fail loudly if it is not. Never let that fallback run during this stage.
+2. Count `global-gate-abstention` as a terminal reason for every otherwise-surviving gold
+   path in an abstained case, and separately report the number of affected **cases**.
+   `selectGatedCandidates` returns `[]` outright when more than one exact concept matches
+   (`src/task-retrieval.js:229`). The two counts make the path accounting close while
+   showing that one case-level decision, rather than many independent predicate failures,
+   caused the losses.
+3. `unreadable` needs a path, not a count. Today the packing loop only increments
+   `skippedUnreadableFiles` (`src/context-pack.js:130`) and discards which file failed, so
+   a gold path lost this way is currently unattributable. Record the paths.
+4. Emit the counts per repository and per budget as a first-class field in the suite
+   result, next to the existing recall means, and assert that they sum to the number of
+   missing gold paths. A sum mismatch means a loss path was missed.
+5. Add the derived headroom figure explicitly: `selected recall − packed recall`. It is
+   currently a subtraction a reader has to do by hand from `meanPositiveSelectedRecall`
+   and `meanPositivePathRecall`.
+6. Run at budgets 400, 800, and 1200 to match the budgets already used elsewhere.
 
-*`truncated` is not the budget signal.* It is `snippets.length < candidateCount`
-(`src/context-pack.js:67`), which is equally true when a file was skipped as unreadable
-(lines 129-131). Derive *budget dropped* from selected paths minus packed paths, then
-subtract `coverage.skippedUnreadableFiles` (`src/context-pack.js:65`) — that field is
-enumerable and does survive serialization.
+**Replace the diagnostics channel rather than defending it.** `createContextPack`
+currently attaches diagnostics via `Object.defineProperty(..., { enumerable: false })`
+(`src/context-pack.js:156-162`). The intent is sound — `src/ab-benchmark.js:76` runs
+`JSON.stringify` over the pack to count tokens, and diagnostics must not inflate that
+count — but non-enumerability is a fragile way to achieve it: the property is silently
+dropped by `JSON.stringify`, object spread, `structuredClone`, and any worker or cache
+boundary, and `src/ab-benchmark.js:108-109` then falls back to `packPaths`, which makes
+all three recall figures identical without raising anything. Return
+`{ pack, diagnostics }` from an internal entry point instead, serialize only `pack`, and
+delete the `?? packPaths` fallback so a missing diagnostics object is a crash rather than
+a plausible number. Note the blast radius: `createContextPack` is called from
+`src/ab-benchmark.js:74` and from the CLI, so either keep the existing export as a
+`pack`-only wrapper or update every call site in the same change.
 
-*The two runners already disagree on abstention scale.* `abstentionRate` is a percentage
-in `src/evaluation-suite.js:184`; `negativeAbstention` is a fraction in
-`src/falsification-suite.js:119`. Each file is internally consistent. Match whichever one
-you are editing; do not unify them as a side quest.
+**Two smaller traps.** `pack.truncated` is `snippets.length < candidateCount`
+(`src/context-pack.js:67`), which is equally true when a file was skipped as unreadable —
+it cannot serve as the budget signal, which is why `unreadable` and `budget-dropped` are
+separate reasons above. And the two runners already disagree on abstention scale:
+`abstentionRate` is a percentage in `src/evaluation-suite.js:184`, `negativeAbstention` is
+a fraction in `src/falsification-suite.js:119`. Each file is internally consistent; match
+whichever one you are editing rather than unifying them as a side quest.
 
-**Acceptance.** A single command prints, per repository size and budget, four bucket
-counts that sum to the number of positive failures, plus the headroom figure.
+**Acceptance.** A single command prints, per repository size and budget, one count per
+terminal reason, verified to sum to the number of missing gold paths, plus the headroom
+figure and the number of globally abstained cases.
 
-**Kill gate for all reranking work.** If the *budget dropped* bucket is near zero on the
-largest repository at the default budget of 800 (`src/context-pack.js:86`), then no
-post-gate reranker — local model, cloud model, or heuristic — can change the output.
-Close out that line of work rather than falsifying variants of it one at a time.
+**Kill gate for all reranking work.** Reranking changes ordering, and ordering decides
+three of the eight outcomes above: who survives the search limit (`rank-truncated`), who
+survives `maximumFiles` (`cap-truncated`), and who packs before the budget runs out
+(`budget-dropped`). Close out reranking only if **all three** are near zero on the largest
+repository at the default budget of 800 (`src/context-pack.js:86`). Note this is a wider
+gate than the one this plan originally specified: the earlier version keyed on
+`budget-dropped` alone, which would have closed the work while ordering losses were still
+occurring upstream and invisible.
 
-**Estimated size.** One afternoon once Stage 1 exists.
+**Estimated size.** Roughly a day once Stage 1 exists — most of it the instrumentation and
+the diagnostics-channel change, not the histogram. An earlier draft of this plan estimated
+an afternoon, on the assumption that the existing diagnostics were sufficient. They are
+not.
 
 ---
 
@@ -271,6 +348,12 @@ pack size rather than about spend.
 **Acceptance.** Every savings claim in the documentation is expressed as expected tokens
 per task including misses, not as pack size against a baseline.
 
+**Label this one twice over.** The step-1 figure charges exactly one extra round trip per
+miss, which is an assumption, and it charges it at the Stage 0 fallback cost, which is
+also an assumption. Expected tokens per task is therefore a model resting on a model until
+step 3 replaces the re-query rate with a measurement. Say so wherever it appears, and do
+not let it harden into a quoted result.
+
 **Kill gate.** If expected total tokens including misses exceeds the realistic baseline,
 the tool is not saving anything at current recall, and recall — not packing — is the only
 thing worth working on.
@@ -281,21 +364,31 @@ thing worth working on.
 
 ## Stage 5 — Reranking, only if Stage 2 says so
 
-Do not start this unless the *budget dropped* bucket from Stage 2 is materially non-empty
-on a large repository at a realistic budget.
+Do not start any reranking work unless `rank-truncated`, `cap-truncated`, or
+`budget-dropped` from the corrected Stage 2 histogram is materially non-empty on a large
+repository at a realistic budget. Match the intervention to the loss stage: pre-limit
+ranking can affect `rank-truncated`, pre-cap ranking can affect `cap-truncated`, and
+packing policy or post-cap ordering can affect `budget-dropped`.
 
-**If it is, try the one-word fix before anything else.** The packing loop `break`s on the
-first candidate that overflows the budget instead of skipping it and trying the next
-(`src/context-pack.js:143`). A single oversized file early in the ordering therefore halts
-packing entirely, even when several smaller candidates behind it would have fit. Changing
-`break` to `continue` — with a bound so one very large file cannot make the loop scan
-every remaining candidate — attacks exactly the same bucket as a reranker, adds no
-latency, and costs an afternoon to measure. It also partly substitutes for reordering:
-if the cause of a drop is one fat file rather than a bad ranking, no reranker fixes it and
-this does. Measure this arm first and re-run the Stage 2 histogram against it. Only if the
-bucket is still material afterwards does anything below apply.
+**Run the packing-loop arm only when `budget-dropped` is material.** The loop `break`s on
+the first candidate that overflows the budget instead of skipping it and trying the next
+(`src/context-pack.js:143`), so a single oversized file early in the ordering halts
+packing entirely even when several smaller candidates behind it would have fit.
 
-If it survives that, gate the remaining work on latency before touching accuracy. Exploratory timings in
+Add `continue` as an **experimental arm behind a flag** — not a default change. It alters
+what every caller receives, and the current behaviour may be load-bearing for the token
+accounting; it earns the default only after the corrected histogram shows it winning.
+Bound the scan so one very large file cannot force the loop through every remaining
+candidate.
+
+The argument for running it first is that it is cheaper, deterministic, adds no latency,
+and can be settled in an afternoon — **not** that reranking is incapable of addressing the
+same failures. A reranker that happens to demote the oversized file frees the smaller
+candidates behind it, so the two interventions genuinely overlap. Re-run the Stage 2
+histogram against the flagged arm before evaluating any post-cap reranker.
+
+For any remaining ranking intervention, first verify that it is placed early enough to
+reach the non-empty loss stage. Then gate it on latency before touching accuracy. Exploratory timings in
 `docs/apple-intelligence-bridge-notes.md` recorded roughly 134 seconds for eight local
 reranking decisions, about 17 seconds each. Write down the tolerable added latency for a
 single retrieval first. If 17 seconds exceeds it, the approach is dead regardless of how
@@ -374,15 +467,21 @@ parameters matter is spend without direction.
 
 ## Sequencing summary
 
-Stages 0 through 2 total roughly two days, need no new model, no new infrastructure, and
-no private data — and they answer more than the full evaluation currently proposed
-anywhere in these documents. Run them in order. Stop at the first kill gate that fires.
+Stages 0 through 2 total roughly two and a half days, need no new model, no new
+infrastructure, and no private data — and they answer more than the full evaluation
+currently proposed anywhere in these documents. Run them in order. Stop at the first kill
+gate that fires.
 
 | Stage | Output | Can end the project? |
 |---|---|---|
-| 0 — realistic baseline | Savings figures against a counterfactual users actually incur | Yes, if savings vanish |
+| 0 — realistic baseline | Savings against a counterfactual users actually incur, labelled modeled | Yes, for the token-savings claim if savings vanish |
 | 1 — history corpus | Reusable cases across three repository sizes, zero hand-authored | Yes, if too few cases survive |
-| 2 — failure histogram | Four bucket counts and the packing headroom figure | Yes, for all reranking work |
+| 2 — failure histogram | Per-stage instrumentation, then one count per terminal reason plus headroom | Yes, for all reranking work |
 | 3 — ablation | Per-signal recall contribution; gate-versus-ranker redundancy | No — redirects effort |
-| 4 — re-query rate | Expected tokens per task including misses | Yes, if the tool nets negative |
-| 5 — reranking | Only reached if Stage 2 and a latency budget both permit | — |
+| 4 — re-query rate | Expected tokens per task including misses, labelled modeled | Yes, if the tool nets negative |
+| 5 — reranking | Only reached if Stage 2, the relevant deterministic arm, and a latency budget all permit | — |
+
+**Stage 2 has a prerequisite the other stages do not.** Its histogram is unusable until
+`retrieveTaskCandidates` and `createContextPack` expose per-stage membership. Build the
+instrumentation first, verify the terminal-reason counts sum to the missing gold paths,
+and only then read anything into the distribution.

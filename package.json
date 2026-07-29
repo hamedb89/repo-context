@@ -1,6 +1,6 @@
 {
   "name": "@hamedb89/repo-context",
-  "version": "0.4.0",
+  "version": "0.5.1",
   "description": "Bounded, verifiable repository context for agents and developer tools.",
   "keywords": [
     "repository",
@@ -44,6 +44,9 @@
   "scripts": {
     "test": "bun test",
     "test:node": "node --test",
+    "experiment:diagrams": "bun experiments/markdown-diagram-context.js",
+    "experiment:semantic-diagrams": "bun experiments/semantic-mermaid-views.js",
+    "experiment:prompts": "bun experiments/prompt-context-experiment.js",
     "check": "bun test && node --check src/*.js && node --check bin/repo-context.js && node --test"
   },
   "engines": {

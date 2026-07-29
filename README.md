@@ -1,18 +1,164 @@
 # repo-context
 
-`repo-context` gives agents and developer tools focused, verifiable answers about a codebase—without sending a broad repository search into context.
+`repo-context` compiles a large repository into small, evidence-linked Markdown
+diagrams and source slices for coding agents.
+
+```mermaid
+flowchart LR
+  Q["Task query"] --> S["Select relevant typed facts"]
+  M["Repository map"] --> G["Evidence-linked fact graph"]
+  W["Workspace manifests"] --> G
+  G --> S
+  S --> A["Algebraic view"]
+  A --> R["Mermaid or compact Markdown"]
+  R --> P["Bounded context pack"]
+  X["Source slices"] --> P
+  G -. "fingerprinted cache" .-> C["Warm facts and views"]
+  C -. "reuse" .-> A
+```
+
+Instead of asking an agent to rediscover the repository on every task,
+`repo-context` extracts typed facts once, selects a query-sized neighborhood, and
+renders the relationship structure in a compact form. Source slices remain the
+primary evidence; diagrams are an orientation layer, never the source of truth.
+
+The model is:
+
+```text
+context(q) = source_evidence(q)
+           ⊕ render(project(traverse(select(fact_graph, q))))
+```
+
+This is efficient because it separates repository truth from its presentation:
+
+- one evidence-linked fact graph can produce frontend, data, route, contract, or
+  authentication views;
+- the algebra selects only the facts relevant to the task;
+- Mermaid and Markdown express repeated relationships with less scaffolding than
+  equivalent JSON in the experiments;
+- facts, views, renderings, and bundles are cached by fingerprint;
+- evidence-aware invalidation rebuilds only affected layers.
 
 > [!CAUTION]
-> **Evidence confidence: low — experimental.** The deterministic commands and
-> safety contracts are covered by automated tests, but the current real-repository
-> performance evidence is too small and insufficiently reproducible to support
-> general claims about retrieval accuracy or end-to-end token savings.
+> **Evidence confidence is low and experimental.** Structural fidelity, cache
+> behavior, safety contracts, and output budgets are tested. The real-repository
+> sample is still small, and end-to-end agent latency and token savings have not
+> been established.
 
-It uses a small repository map to answer three practical questions:
+## Example generated views
 
-- Where does a product concept live?
-- What is affected by these changes?
-- Which tests and verification commands should run?
+These simplified examples show the shapes emitted by the current adapters.
+Actual labels and neighborhoods come from repository evidence and the task query.
+
+### Dependency graph
+
+```mermaid
+flowchart LR
+  a["Component A"] -->|"depends on"| b["Component B"]
+  a -->|"depends on"| c["Component C"]
+  c -->|"depends on"| d["Component D"]
+```
+
+### Declaration graph
+
+```mermaid
+flowchart LR
+  registry["Registry"] -->|"declares"| path["path/:parameter"]
+  path -->|"loads"| handler["Handler"]
+  handler -->|"uses"| contract["Contract"]
+```
+
+### Evidence hierarchy
+
+```mermaid
+mindmap
+  root((Concept))
+    Groups
+      Group A
+      Group B
+    Components
+      Component A
+      Component B
+    Evidence
+      Entry point
+      Boundary
+      Verification
+```
+
+### Entity relationships
+
+```mermaid
+erDiagram
+  ENTITY_A ||--o{ ENTITY_B : relates
+  ENTITY_A ||--o{ ENTITY_C : owns
+  ENTITY_C ||--o{ ENTITY_D : contains
+```
+
+## What we measured
+
+The latest isolated experiments used three repository snapshots totaling 65
+workspaces and 112 dependency edges. Every tested representation round-tripped
+to the same normalized facts.
+
+| Experiment | JSON | Markdown edge list | Mermaid | Result |
+| --- | ---: | ---: | ---: | --- |
+| 65 query-scoped impact views, mean reference tokens | 191.57 | 145.42 | 149.20 | 65/65 exact round trips |
+| Six large-repository semantic views, total reference tokens | 4,411 | 3,060 | 2,350 | 6/6 exact node/edge coverage |
+
+For the six semantic views, Mermaid was 46.72% smaller than equivalent JSON.
+Different structures favored different formats, which is why bundles may combine
+compact Markdown dependency edges with native Mermaid diagrams.
+
+A single guarded, read-only prompt experiment asked a typical frontend
+orientation question against the same large-repository snapshot:
+
+| Context route | Input reference tokens | Exact answer | Read-only guardrail |
+| --- | ---: | ---: | ---: |
+| JSON bundle | 851 | Yes | Passed |
+| Native Mermaid bundle | 695 | Yes | Passed |
+| Compact mixed bundle | 682 | Yes | Passed |
+
+These are deterministic `o200k_base` reference counts from one prompt scenario,
+not provider billing or a general quality result. See
+[the diagram experiment](docs/markdown-diagram-context-experiments.md),
+[the prompt experiment](docs/prompt-context-experiments.md), and
+[the cache use cases](docs/context-algebra-use-cases.md).
+
+## Diagram views
+
+The diagram grammar follows the evidence:
+
+| Lens | Verified relationship | Representation |
+| --- | --- | --- |
+| Frontend, data, native | Workspace dependencies | Mermaid `flowchart` |
+| Frontend routes | Direct React Router declarations | Mermaid `flowchart` |
+| Authentication, contracts, features | Mapped evidence hierarchy | Mermaid `mindmap` |
+| Data model | Drizzle snapshot foreign keys | Mermaid `erDiagram` |
+| Compact dependency bundle | Typed nodes and edges | Markdown edge list |
+
+Runtime sequence and state-transition diagrams are intentionally rejected unless
+the repository provides evidence for runtime ordering or transitions.
+
+## Algebraic views
+
+The renderer is backed by an executable, typed context algebra. A frontend
+dependency view can be described as:
+
+```text
+F = select Workspace where domain ∈ {"web"}
+D = traverse F through depends_on direction=out depth=1
+E = induced D with relations {"depends_on"}
+emit render(E, flowchart)
+```
+
+The algebra supports typed entities and directed relations, selection, union,
+intersection, difference, bounded traversal, induced relations, and
+proof-carrying transitive closure. Every fact requires evidence or a proof path.
+Relation types also declare compatible renderers, preventing a dependency edge
+from being mislabeled as runtime sequence.
+
+The current executable DSL uses versioned JSON programs. See
+[the typed algebra specification and examples](docs/markdown-diagram-context-experiments.md#typed-context-algebra).
 
 ## Install
 
@@ -26,13 +172,14 @@ Or run it without installing:
 npx @hamedb89/repo-context map check --json
 ```
 
-Requires Node.js 20+ and Git. `map check` also requires [`ripgrep`](https://github.com/BurntSushi/ripgrep); `bench` requires [`hyperfine`](https://github.com/sharkdp/hyperfine).
-
-For development, this repository pins Bun with [mise](https://mise.jdx.dev/). Run `mise run test` for the fast suite, `mise run check` for Bun plus Node compatibility, and `mise run orient` to dogfood the local CLI.
+The published CLI supports Node.js 20+ and requires Git. `map check` also
+requires [`ripgrep`](https://github.com/BurntSushi/ripgrep); benchmarks require
+[`hyperfine`](https://github.com/sharkdp/hyperfine).
 
 ## Quick start
 
-Create `repo-context.json` in the repository root:
+Create `repo-context.json` in the repository root and point it at an authored
+repository map:
 
 ```json
 {
@@ -43,267 +190,65 @@ Create `repo-context.json` in the repository root:
     "localPackagePrefixes": ["@acme/"],
     "nativeBoundaries": []
   },
-  "markers": {
-    "prefix": "acme"
-  },
-  "source": {
-    "ignoredPaths": [".repo-context/benchmarks/baseline.json"]
-  },
-  "search": {
-    "profiles": {
-      "default": {
-        "roots": ["apps", "packages", "docs"],
-        "ignoredPaths": ["generated"],
-        "limit": 40
-      }
-    }
-  },
-  "commands": {
-    "mapInspect": "repo-context map inspect {domain} --json",
-    "mapCheck": "repo-context map check --json",
-    "fallbackSearchRoots": ["apps", "packages", "docs"],
-    "fallbackTest": "pnpm test",
-    "testsByDomain": {
-      "api": ["pnpm --filter @acme/api test"]
-    },
-    "verificationRules": [
-      {
-        "domains": ["contracts"],
-        "commands": ["pnpm verify:contracts"]
-      }
-    ]
-  },
-  "benchmark": {
-    "artifactDirectory": ".repo-context/benchmarks",
-    "baselinePath": ".repo-context/benchmarks/baseline.json",
-    "scenarios": []
+  "semantic": {
+    "enabled": true,
+    "maximumTokens": 260,
+    "maximumEntities": 14,
+    "maximumDepth": 2,
+    "learning": "passive"
   }
 }
 ```
 
-Then add a repository map at `docs/architecture/repo-map.json` (or change `mapPath`). The versioned JSON schemas in [`schema/`](./schema) describe both files.
+The versioned schemas in [`schema/`](schema) describe the full configuration and
+repository-map formats.
 
-Mark important source files with the configured prefix:
-
-```ts
-// @acme:domain api
-// @acme:role application-entry
-// @acme:flow http-request
-```
-
-Ask focused questions:
+Request a bounded source pack with a semantic diagram:
 
 ```sh
-repo-context orient --json
+repo-context context "web navigation routes" --semantic --budget 800 --json
+```
+
+Useful follow-up commands:
+
+```sh
+repo-context orient --summary --json
 repo-context where authentication --summary --json
-repo-context agent instructions --json
-repo-context search authentication --profile default --json
-repo-context context authentication --budget 800 --json
-repo-context inspect file packages/api/src/app.ts --json
 repo-context impact --changed --summary --json
 repo-context test affected --changed --summary --json
 repo-context map check --json
-repo-context bench
-repo-context bench ab authentication --budget 800 --json
 ```
 
-The JSON output includes an estimated response-token size (`UTF-8 bytes / 4`). It is a context-size guide, not provider billing.
+Every JSON response has a versioned envelope with `schemaVersion`, `status`,
+`command`, confidence, evidence, truncation, and next actions. The fast
+`UTF-8 bytes / 4` token estimate is a context-size guide, not provider billing.
 
-## Stable JSON receipts
+## Semantic cache and learning
 
-Every JSON response has a versioned envelope: `schemaVersion`, `status`, `command`, and command-specific `data`. Discovery receipts additionally report source state, confidence, evidence, truncation, and next actions. Consumers should branch on `schemaVersion` and `status` before reading `data`.
+The local cache has four independently reusable layers:
 
-`orient --json` is the canonical first call. It reports the mapped domains, workspace boundaries, supported commands, and next bounded queries. `agent instructions --json` remains a compact compatibility-oriented bootstrap command for consuming skills.
-
-`orient --summary --json` is the compact bootstrap receipt. It validates map health before reporting `verified` confidence and contains only domain IDs, profiles, capabilities, source state, and configured follow-up commands.
-
-## Workspaces and semantic domains
-
-Domains may cover more than one workspace. Legacy maps can keep `boundary` and `dependsOn`; new maps use `boundaries` and optional `workspaces` for the dependency graph:
-
-```json
-{
-  "version": 1,
-  "workspaces": [
-    { "id": "planner-core", "path": "packages/planner-core", "domain": "planner" },
-    { "id": "web", "path": "apps/web", "domain": "web", "dependsOn": ["planner-core"] }
-  ],
-  "domains": [
-    { "id": "planner", "description": "Planning.", "boundaries": ["packages/planner-core"], "landmarks": [] },
-    { "id": "web", "description": "Web.", "boundaries": ["apps/web"], "landmarks": [] }
-  ]
-}
+```text
+source evidence
+  → typed facts
+  → algebra view
+  → rendered view
+  → task bundle
 ```
 
-Impact traverses workspace dependencies first, then returns both `workspace` and `domain` in each affected result.
+Repository-map or relevant manifest changes invalidate dependent facts and
+views. Ordinary implementation edits do not rebuild an unchanged workspace
+topology. If a route table changes, the route view can miss while an unaffected
+dependency view remains warm.
 
-`map check --json` prints its validation receipt in all cases and exits with code `2` when the map is invalid, making it suitable for CI guards.
+Local warmth reduces extraction and rendering work. It does **not** reduce model
+input tokens when the complete bundle is sent again. Agent-context reuse is a
+separate optimization and should occur only when the consumer can verify that a
+previous view is still present.
 
-Add `--measure-savings` to compare the core receipt with sending every file in the configured discovery-root profile. The result is an estimated context saving, not provider billing. Add `--record-usage` to append that receipt to `.repo-context/usage.jsonl` (configurable with `usage.artifactPath`).
-
-```sh
-repo-context orient --json --measure-savings
-repo-context impact --changed --json --record-usage
-```
-
-Use `usage.baselineProfile` to choose which configured search profile defines the comparison baseline.
-
-## Context packs and local A/B benchmarks
-
-`context` is a read-only retrieval prototype for repositories that may not yet have a repository map. It groups bounded search evidence by file and returns small source windows within a token budget:
-
-```sh
-repo-context --root /path/to/repository context authentication --budget 800 --json
-```
-
-`bench ab` compares that context pack with an exact-search receipt plus whole
-files. Without gold paths it opens the first search matches; with `--expect` or an
-evaluation suite it opens the known gold files, making the result an
-oracle-assisted context-size comparison rather than a measured user workflow. It
-does not include source snippets in the benchmark result.
-
-```sh
-repo-context --root /path/to/clean-snapshot \
-  bench ab authentication --budget 800 --baseline-files 5 --json
-```
-
-The A/B command rejects dirty repositories by default. Use a disposable clean clone or worktree for reproducible measurements. `--allow-dirty` is available only for exploratory local runs.
-
-## Evaluation suites
-
-Use an evaluation suite to test positive, negative, ambiguous, and safety cases without storing raw source in the result. Keep suites for private repositories outside this project, because they can contain private task wording and expected paths.
-
-```json
-{
-  "version": 1,
-  "targets": [{
-    "id": "example",
-    "root": "/path/to/clean-snapshot",
-    "cases": [
-      {
-        "id": "known-auth-flow",
-        "kind": "positive",
-        "query": "authentication callback",
-        "expectedPaths": ["apps/api/src/auth/callback.ts"],
-        "expectedTests": ["apps/api/src/auth/callback.test.ts"],
-        "budget": 800
-      },
-      {
-        "id": "unrelated-term",
-        "kind": "negative",
-        "query": "this product does not exist",
-        "budget": 800
-      }
-    ]
-  }]
-}
-```
-
-Run it with:
-
-```sh
-repo-context bench suite --suite /private/path/evaluation-suite.json --json
-```
-
-The suite compares exact, ranked `rg`, repository-map-assisted, fixed gated-map,
-and repo-calibrated retrieval using the same cases and budget. It reports recall at
-three stages—discovered candidates, gate-selected candidates, and the final
-budgeted pack—so a miss can be attributed to discovery, ranking/gating, or context
-budgeting. See [the experiment protocol and current evidence](docs/retrieval-experiments.md).
-
-## Experimental evidence — low confidence
-
-This label applies to the product-effect claims, not to whether the commands run:
-
-| Area | Current confidence |
-| --- | --- |
-| Deterministic command behavior and output contracts | Tested |
-| Bounded packing and abstention mechanics | Tested |
-| Retrieval quality across real repositories | Low; experimental |
-| Repository-specific calibration improvement | Low; inconclusive |
-| End-to-end agent token savings | Not yet measured |
-
-An audit found that the 2026-07-28 runs did not retain a machine-readable result,
-suite hash, or snapshot fingerprints. The private suite and disposable snapshots
-were removed as intended, so the documented aggregates cannot now be independently
-reproduced or used to explain the earlier `0.50` versus later `0.40` result.
-
-The old runners also used “positive recall” for different calculations: mean
-path recall, any-path hit rate, and thresholded case success. These historical
-scores are therefore recorded but not treated as directly comparable:
-
-| Historical run | Reported result | Audited status |
-| --- | --- | --- |
-| Initial fixed gated-map suite | 0.70 positive score; 1.00 negative abstention and safety | Development evidence, not independent confirmation |
-| Earlier calibration holdout | 0.50 calibrated/fallback versus 0.30 fixed | Metric and snapshot identity were not retained |
-| Placebo falsification rerun | 4/10 calibrated positive cases passed versus 3/10 fixed and 3/10 placebo | Directionally positive, but statistically inconclusive |
-
-The old falsification runner returned `survives-this-test` because one additional
-success cleared its fixed `0.05` margin. That rule was too permissive. A paired
-one-sided sign test gives no better than `p = 0.50` for a one-case net advantage,
-so the corrected interpretation is `inconclusive`.
-
-The aggregate token observations are still useful, with a narrower meaning:
-
-| Policy | Mean reference tokens | Successful-case reduction | Mean / max byte-estimate error |
-| --- | ---: | ---: | ---: |
-| Fixed gated map | 479 | 84.31% | 4.84% / 14.33% |
-| Real repo calibration | 558 | 63.91% | 4.76% / 14.33% |
-| Shuffled-label fallback | 479 | 84.31% | 4.84% / 14.33% |
-
-“Reduction” compares a successful bounded pack with an exact-search receipt plus
-the complete, already-known gold files. It demonstrates that small source slices
-can be much smaller than reading whole relevant files. It does not measure a real
-end-to-end search workflow, retries after misses, or total agent token usage.
-
-The defensible claim is therefore: **when retrieval succeeds, `repo-context` can
-produce substantially smaller source context than reading whole known-relevant
-files. Repository-specific calibration remains an unproven hypothesis.**
-
-See [retrieval experiments](docs/retrieval-experiments.md) and the
-[calibration evidence audit](docs/calibration-evidence.md) for details.
-
-To challenge calibration itself, use the same held-out suite with the falsification
-runner:
-
-```sh
-repo-context bench falsify --suite /private/path/evaluation-suite.json \
-  --max-cases 40 --record-evidence --json
-```
-
-It evaluates fixed gating, real calibration, and a placebo policy trained on
-non-overlapping rotated labels. The current runner separates path recall from case
-success, requires explicit forbidden-path patterns, checks safety and abstention
-per target, adds a paired significance check, and emits privacy-safe suite and
-snapshot fingerprints. Its verdict can be `falsified`, `inconclusive`, or
-`survives-this-test`; the last result is still evidence, not proof.
-
-`--record-evidence` writes the source-free aggregate result beneath the configured
-benchmark artifact directory (ignored by default), so the run can be audited
-without committing the private suite.
-
-Positive cases require `expectedPaths`; negative cases pass only when the context
-pack abstains, while safety cases verify configured forbidden-path patterns. The
-suite compares the fast bytes÷4 estimate with the local `o200k_base` reference
-tokenizer. This reference is useful for calibration, but is not provider billing
-or a guarantee for every model.
-
-## Repo-local calibration
-
-`calibrate` generates local cases from explicitly recorded useful files,
-repository-map concepts, recent Git commit subjects, and synthetic negatives. It
-collects `rg` evidence once per case, evaluates a bounded grid of deterministic
-ranking and confidence policies in memory, and adopts a policy only when it clears
-both training and held-out recall and abstention thresholds.
-
-```sh
-repo-context calibrate --max-cases 40 --json
-repo-context calibrate --if-stale --json
-repo-context calibrate --if-stale --max-age-hours 12 --json
-```
-
-After completing a real task, an agent or developer can record which files were
-actually useful:
+Passive learning stores hashed query signatures, view fingerprints, counts, and
+timestamps for diagnostics. It does not change repository truth. Validated
+associations are recorded only after a completed task supplies the files that
+were actually useful:
 
 ```sh
 repo-context feedback record \
@@ -312,86 +257,70 @@ repo-context feedback record \
   --json
 ```
 
-Feedback queries and paths stay in a mode-`0600` local file, defaulting to
-`.git/repo-context/feedback.jsonl` in Git repositories. They are not returned by
-the command or written to the calibration cache. Recording feedback changes the
-repository fingerprint, so the next stale-check recalibrates with the new evidence.
-
-No source, commit subject, query, or matched path is written to the calibration
-cache. The cache contains the chosen numeric policy, repository fingerprint,
-aggregate metrics, and timestamp. In Git repositories it defaults to
-`.git/repo-context/calibration.json`, outside the tracked worktree.
-
-An adopted policy is automatically used by `context`. Explicit `--strategy`
-continues to override it:
+The semantic cache is local, owner-readable, contains no raw prompts, and must
+live directly beneath `.repo-context`. Clear it independently with:
 
 ```sh
-repo-context context "authentication callback" --json
-repo-context context "authentication callback" --strategy exact --json
+repo-context cache semantic clean --json
 ```
 
-Calibration is not run from a package-install script. To enable bounded automatic
-recalibration on the first `context` call and after the cache becomes stale, opt in
-per repository:
+See [semantic cache behavior and invalidation](docs/semantic-context-cache.md).
 
-```json
-{
-  "calibration": {
-    "auto": true,
-    "feedbackPath": null,
-    "maximumAgeHours": 24,
-    "maximumCases": 40,
-    "minimumPositiveRecall": 0.8,
-    "minimumNegativeAbstention": 0.9
-  }
-}
+## Retrieval and evidence
+
+`context` also works as bounded, read-only source retrieval without a semantic
+map. It groups small source windows by file and keeps the serialized pack within
+the requested budget:
+
+```sh
+repo-context --root /path/to/repository \
+  context "authentication callback" --budget 800 --json
 ```
 
-If the repository cannot provide both positive and negative held-out cases, or the
-winner misses either threshold, the tool records the result but retains the safe
-default instead of adopting an unvalidated policy.
+Local A/B and suite runners compare retrieval policies without retaining source:
 
-See [the repo-local calibration evidence table](docs/calibration-evidence.md) for
-the latest fixed-versus-learned holdout results and current adoption decision.
-
-## Configurable runners
-
-Verification commands can use the `{runner}` placeholder. Configure `commands.runner` per repository—for example `"npm"`, `"bun"`, `"pnpm"`, or `"mise run"`—and keep test and verification rules portable:
-
-```json
-{
-  "commands": {
-    "runner": "mise run",
-    "fallbackTest": "{runner} test",
-    "verificationRules": [
-      { "domains": ["api"], "commands": ["{runner} check"] }
-    ]
-  }
-}
+```sh
+repo-context bench ab "authentication callback" --budget 800 --json
+repo-context bench suite --suite /private/path/suite.json --json
+repo-context bench falsify --suite /private/path/suite.json \
+  --record-evidence --json
 ```
 
-Use `testsByWorkspace` when an affected workspace needs its own test command. Workspace commands take precedence over `testsByDomain` and receive `{workspace}`, `{domain}`, and `{path}` template values.
+Gold-path comparisons are oracle-assisted whole-file context baselines, not
+measured end-to-end agent savings. Keep private suites and source snapshots
+outside this repository. Published aggregates retain suite hashes, snapshot
+fingerprints, effective options, and timestamps.
 
-Use `commands.invocation` to make every returned repository-context command pass through a repository façade, such as `"./bin/faaast context"`.
+Repository-specific calibration remains unproven. Earlier historical calibration
+results were contaminated by corpus leakage and are not product evidence. The
+current falsification runner separates recall, abstention, safety, and paired
+significance. See [retrieval experiments](docs/retrieval-experiments.md) and the
+[calibration evidence audit](docs/calibration-evidence.md).
 
-## Skill commands
+## Repository maps
 
-Print a Codex skill that uses the configured invocation, or install it to an explicit directory:
+Maps connect concepts and semantic domains to workspace boundaries, landmarks,
+dependencies, tests, and verification commands. Optional source markers add
+local evidence:
+
+```ts
+// @acme:domain api
+// @acme:role application-entry
+// @acme:flow http-request
+```
+
+Impact traverses workspace dependencies before reporting affected semantic
+domains. `map check --json` always emits a validation receipt and exits with code
+`2` for an invalid map, making it suitable for CI.
+
+## Agent and library integration
+
+Print or install the bundled Codex skill:
 
 ```sh
 repo-context skill print --format codex
 repo-context skill install --format codex --path .codex/skills
 ```
-
-Installation refuses to overwrite an existing skill unless `--force` is supplied.
-
-## Agent skills
-
-Use `repo-context orient --json` as the first repository-specific lookup in a consuming agent skill. It returns a compact, versioned workflow rather than the complete repository map, including the appropriate follow-up commands for concepts, source files, changes, and verification.
-
-The package includes a `repo-context` skill at [`skills/repo-context/SKILL.md`](./skills/repo-context/SKILL.md) that follows this workflow. It is intentionally small: repository state remains in the command output so it is current for the checked source revision.
-
-## Library API
 
 The CLI is a thin wrapper around the ESM library:
 
@@ -405,6 +334,30 @@ const context = await loadRepoContext(process.cwd())
 const result = await whereRepositoryConcept(context, 'authentication')
 ```
 
+## Development
+
+This repository pins Bun 1.3.14 with [mise](https://mise.jdx.dev/):
+
+```sh
+bun install
+bun test
+bun run check
+```
+
+Run the isolated experiments with:
+
+```sh
+bun run experiment:diagrams -- --pretty
+bun run experiment:semantic-diagrams -- \
+  --target large=/path/to/repository \
+  --spec examples/semantic-diagram-views.example.json \
+  --pretty
+bun run experiment:prompts -- \
+  --target large=/path/to/repository \
+  --views examples/semantic-diagram-views.example.json \
+  --suite examples/prompt-context-suite.example.json
+```
+
 ## License
 
-[MIT](./LICENSE)
+[MIT](LICENSE)

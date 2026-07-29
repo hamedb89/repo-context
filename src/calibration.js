@@ -1,12 +1,13 @@
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { access, appendFile, mkdir, readFile, writeFile } from 'node:fs/promises'
+import { access, appendFile, mkdir, readFile, unlink, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, relative, resolve } from 'node:path'
 import { promisify } from 'node:util'
 
 import { repositorySourceState } from './repo-discovery.js'
 import { RepoContextError } from './errors.js'
 import { readRepoMap } from './repo-map.js'
+import { recordSemanticFeedback } from './semantic-context.js'
 import {
   defaultRetrievalPolicy,
   retrieveTaskCandidates,
@@ -144,12 +145,16 @@ export const recordCalibrationFeedback = async (context, query, usefulPaths) => 
   const id = `feedback-${hashValue(`${normalizedQuery}\0${expectedPaths.join('\0')}`).slice(0, 16)}`
   const existing = await readFeedbackEntries(context)
   if (existing.some((entry) => entry.id === id)) {
+    const semanticLearning = context.config.semantic.enabled
+      ? await recordSemanticFeedback(context, normalizedQuery, expectedPaths)
+      : null
     return {
       schemaVersion: 1,
       command: 'feedback record',
       status: 'unchanged',
       storage: 'local',
       usefulFiles: expectedPaths.length,
+      ...(semanticLearning ? { semanticLearning } : {}),
     }
   }
   const path = await feedbackPath(context)
@@ -169,12 +174,16 @@ export const recordCalibrationFeedback = async (context, query, usefulPaths) => 
       data: { cause: error instanceof Error ? error.message : String(error) },
     })
   }
+  const semanticLearning = context.config.semantic.enabled
+    ? await recordSemanticFeedback(context, normalizedQuery, expectedPaths)
+    : null
   return {
     schemaVersion: 1,
     command: 'feedback record',
     status: 'recorded',
     storage: 'local',
     usefulFiles: expectedPaths.length,
+    ...(semanticLearning ? { semanticLearning } : {}),
   }
 }
 
@@ -494,6 +503,32 @@ export const readCalibration = async (context, options = {}) => {
       ? cached.adopted ? cached.policy : defaultRetrievalPolicy
       : null,
     metrics: cached.metrics,
+  }
+}
+
+export const clearCalibrationCache = async (context) => {
+  const path = await cachePath(context)
+  try {
+    await unlink(path)
+    return {
+      schemaVersion: 1,
+      command: 'cache clean',
+      status: 'removed',
+      storage: 'local',
+    }
+  } catch (error) {
+    if (error?.code === 'ENOENT') {
+      return {
+        schemaVersion: 1,
+        command: 'cache clean',
+        status: 'missing',
+        storage: 'local',
+      }
+    }
+    throw new RepoContextError('Unable to remove the local calibration cache.', {
+      code: 'CALIBRATION_CACHE_CLEAR_FAILED',
+      data: { cause: error instanceof Error ? error.message : String(error) },
+    })
   }
 }
 

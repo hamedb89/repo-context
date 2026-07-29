@@ -51,6 +51,17 @@ export type RepoContextConfig = {
     minimumPositiveRecall: number
     minimumNegativeAbstention: number
   }
+  semantic: {
+    enabled: boolean
+    artifactPath: string | null
+    maximumTokens: number
+    maximumEntities: number
+    maximumDepth: number
+    maximumSeeds: number
+    maximumViews: number
+    maximumMemoryEntries: number
+    learning: 'off' | 'passive'
+  }
 }
 
 export type RepoContext = {
@@ -88,22 +99,26 @@ export type RepoMap = { version: 1; domains: RepoDomain[]; workspaces: RepoWorks
 export type RepoMapIssue = { code: string; message: string; path?: string }
 export type WorkspaceBoundary = {
   path: string
+  manifest?: string
+  native?: boolean
   packageName?: string
   localDependencyNames?: string[]
 }
 export type RepoMapDomainInspection = {
-  domain: { id: string; boundary: string; description: string }
+  domain: { id: string; boundary: string; boundaries: string[]; description: string }
   confidence: 'verified' | 'stale' | 'advisory'
   evidence: {
-    boundary: { registered: boolean; source: string }
-    dependencies: {
-      source: 'workspace-manifest' | 'declared-only'
-      declared: string[]
-      discovered: string[] | null
-      unresolved: Array<{ packageName: string; boundary: string | null; domain: string | null }>
-      missingFromMap: string[]
-      staleInMap: string[]
-    }
+    workspaces: Array<{
+      id: string
+      path: string
+      registered: boolean
+      source: 'workspace-manifest' | 'declared'
+      dependencies: Array<{
+        workspace: string
+        domain: string | null
+        path: string | null
+      }>
+    }>
     landmarks: Array<RepoLandmark & {
       exists: boolean
       valid: boolean
@@ -195,7 +210,23 @@ export function estimateTextTokens(value: string): number
 export const referenceTokenEstimator: 'o200k-base-v1'
 export function countReferenceTokens(value: string): number
 export function readRepositoryFile(context: RepoContext, path: string, options?: string): Promise<string>
-export function measureRepositorySavings(context: RepoContext, receipt: unknown): Promise<Record<string, unknown>>
+export type UsageBaseline = {
+  baseline?: string
+  kind?: 'whole-search-roots' | 'modeled'
+  available: boolean
+  reason?: string
+  profile?: string
+  [key: string]: unknown
+}
+export type RepositorySavingsEstimate = {
+  schemaVersion: 2
+  baselines: {
+    'configured-search-roots-v1': UsageBaseline
+    'targeted-rg-v1': UsageBaseline
+  }
+  artifactPath?: string
+}
+export function measureRepositorySavings(context: RepoContext, receipt: unknown): Promise<RepositorySavingsEstimate>
 export function recordRepositorySavings(context: RepoContext, entry: unknown): Promise<string>
 export function jsonWithTokenEstimate(value: Record<string, unknown>, spacing?: number): string
 export function benchmarkRepositoryQueries(context: RepoContext, options?: {
@@ -212,7 +243,24 @@ export function createContextPack(context: RepoContext, query: string, options?:
   maximumLineCharacters?: number
   strategy?: 'exact' | 'ranked' | 'mapped' | 'gated-mapped'
   policy?: RetrievalPolicy
+  semantic?: boolean
 }): Promise<any>
+export function createSemanticContext(context: RepoContext, query: string, options?: {
+  enabled?: boolean
+  maximumTokens?: number
+  maximumEntities?: number
+  maximumDepth?: number
+  maximumSeeds?: number
+  maximumViews?: number
+  maximumMemoryEntries?: number
+  learning?: 'off' | 'passive'
+}): Promise<any>
+export function recordSemanticFeedback(
+  context: RepoContext,
+  query: string,
+  usefulPaths: string[],
+): Promise<{ status: string; associations: number }>
+export function clearSemanticContextCache(context: RepoContext): Promise<any>
 export function benchmarkContextPack(context: RepoContext, query: string, options?: {
   profile?: string
   budget?: number
@@ -263,6 +311,12 @@ export function calibrateRepository(context: RepoContext, options?: {
   persist?: boolean
   placebo?: boolean
 }): Promise<any>
+export function clearCalibrationCache(context: RepoContext): Promise<{
+  schemaVersion: 1
+  command: 'cache clean'
+  status: 'removed' | 'missing'
+  storage: 'local'
+}>
 export function readCalibration(context: RepoContext, options?: {
   maximumAgeHours?: number
 }): Promise<any>

@@ -89,6 +89,21 @@
         "minimumNegativeAbstention": { "type": "number", "minimum": 0, "maximum": 1 }
       },
       "additionalProperties": false
+    },
+    "semantic": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "artifactPath": { "type": ["string", "null"] },
+        "maximumTokens": { "type": "integer", "minimum": 1 },
+        "maximumEntities": { "type": "integer", "minimum": 1 },
+        "maximumDepth": { "type": "integer", "minimum": 0 },
+        "maximumSeeds": { "type": "integer", "minimum": 1 },
+        "maximumViews": { "type": "integer", "minimum": 1 },
+        "maximumMemoryEntries": { "type": "integer", "minimum": 1 },
+        "learning": { "enum": ["off", "passive"] }
+      },
+      "additionalProperties": false
     }
   },
   "additionalProperties": false

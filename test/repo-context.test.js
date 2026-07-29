@@ -7,8 +7,11 @@ import { test } from 'node:test'
 import {
   benchmarkContextPack,
   calibrateRepository,
+  clearSemanticContextCache,
+  clearCalibrationCache,
   compactDiscoveryResult,
   createContextPack,
+  createSemanticContext,
   generateCalibrationCorpus,
   agentInstructions,
   impactRepository,
@@ -17,6 +20,7 @@ import {
   jsonWithTokenEstimate,
   loadRepoContext,
   measureRepositorySavings,
+  recordRepositorySavings,
   orientRepository,
   placeboCalibrationCorpus,
   recordCalibrationFeedback,
@@ -160,6 +164,7 @@ test('keeps agent instructions as an orient compatibility alias', async (t) => {
   assert.equal(result.command, 'orient')
   assert.equal(result.map.domains.length, 3)
   assert.equal(result.health.map, 'verified')
+  assert.ok(result.capabilities.includes('context'))
 })
 
 test('traces dependencies and selects configured verification commands', async (t) => {
@@ -186,6 +191,23 @@ test('compares declared domains with live workspace evidence', async (t) => {
   assert.deepEqual(result.evidence.workspaces[0].dependencies, [{
     workspace: 'contracts', domain: 'contracts', path: 'packages/contracts',
   }])
+
+  const output = []
+  const exitCode = await runCli(['--root', root, 'map', 'inspect', 'api', '--json'], {
+    stdout: { write: (value) => output.push(value) },
+    stderr: { write: (value) => output.push(value) },
+  })
+  assert.equal(exitCode, 0)
+  assert.deepEqual(JSON.parse(output.join('')).data, result)
+
+  const declaration = await readFile(new URL('../src/index.d.ts', import.meta.url), 'utf8')
+  const inspectionType = declaration.slice(
+    declaration.indexOf('export type RepoMapDomainInspection'),
+    declaration.indexOf('export type RepoMapInspection'),
+  )
+  assert.match(inspectionType, /evidence:\s*{\s*workspaces:/)
+  assert.match(inspectionType, /dependencies:\s*Array<{\s*workspace: string\s*domain: string \| null\s*path: string \| null/)
+  assert.doesNotMatch(inspectionType, /missingFromMap|staleInMap|declared: string/)
 })
 
 test('token estimate describes the serialized compact JSON', () => {
@@ -248,9 +270,76 @@ test('orients, searches, and inspects files with bounded receipts', async (t) =>
   assert.equal(search.command, 'search')
   assert.equal(search.matches.length, 2)
   assert.equal(search.truncated, true)
-  const savings = await measureRepositorySavings(context, { data: search })
-  assert.equal(savings.available, true)
-  assert.ok(savings.estimatedRepositoryTokens > savings.estimatedCoreReceiptTokens)
+  const savings = await measureRepositorySavings(context, {
+    command: 'context',
+    data: { subject: 'ctx:domain' },
+  })
+  const legacy = savings.baselines['configured-search-roots-v1']
+  assert.equal(legacy.available, true)
+  assert.ok(legacy.estimatedRepositoryTokens > legacy.estimatedCoreReceiptTokens)
+})
+
+test('measures a privacy-safe modeled targeted-rg baseline', async (t) => {
+  const root = await fixture()
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const context = await loadRepoContext(root)
+  const receipt = {
+    command: 'context',
+    data: { subject: 'ctx:domain' },
+  }
+  const savings = await measureRepositorySavings(context, receipt)
+  const targeted = savings.baselines['targeted-rg-v1']
+  assert.equal(savings.schemaVersion, 2)
+  assert.equal(targeted.available, true)
+  assert.deepEqual(targeted.assumptions.searches, ['literal-phrase', 'any-query-token'])
+  assert.equal(targeted.assumptions.perFileMatchLimit, 20)
+  assert.ok(targeted.filesRead <= 3)
+  assert.ok(targeted.referenceSearchTokens > 0)
+  assert.equal(
+    targeted.referenceWorkflowTokens,
+    targeted.referenceSearchTokens + targeted.referenceWholeFileTokens,
+  )
+  const serialized = JSON.stringify(savings)
+  assert.equal(serialized.includes('ctx:domain'), false)
+  assert.equal(serialized.includes('packages/api/src/app.ts'), false)
+
+  const artifactPath = await recordRepositorySavings(context, {
+    command: 'context',
+    source: null,
+    savingsEstimate: savings,
+  })
+  const artifact = await readFile(artifactPath, 'utf8')
+  assert.equal(artifact.includes('ctx:domain'), false)
+  assert.equal(artifact.includes('packages/api/src/app.ts'), false)
+
+  const leadingDash = await measureRepositorySavings(context, {
+    command: 'context',
+    data: { subject: '-ctx:domain' },
+  })
+  assert.equal(leadingDash.baselines['targeted-rg-v1'].available, true)
+
+  const nonContext = await measureRepositorySavings(context, {
+    command: 'search',
+    data: { subject: 'ctx:domain' },
+  })
+  assert.equal(nonContext.baselines['targeted-rg-v1'].available, false)
+  const punctuationOnly = await measureRepositorySavings(context, {
+    command: 'context',
+    data: { subject: '---' },
+  })
+  assert.equal(punctuationOnly.baselines['targeted-rg-v1'].available, false)
+
+  const output = []
+  const exitCode = await runCli([
+    '--root', root, 'context', 'ctx:domain', '--json', '--measure-savings',
+  ], {
+    stdout: { write: (value) => output.push(value) },
+    stderr: { write: (value) => output.push(value) },
+  })
+  assert.equal(exitCode, 0)
+  const cliResult = JSON.parse(output.join(''))
+  assert.equal(cliResult.savingsEstimate.schemaVersion, 2)
+  assert.equal(cliResult.savingsEstimate.baselines['targeted-rg-v1'].available, true)
 })
 
 test('builds a bounded context pack and measures it against whole-file reading', async (t) => {
@@ -274,6 +363,149 @@ test('builds a bounded context pack and measures it against whole-file reading',
   assert.equal(benchmark.contextPack.discoveryPaths.expected, 1)
   assert.equal(benchmark.contextPack.selectedPaths.expected, 1)
   assert.ok(benchmark.baseline.estimatedWorkflowTokens >= benchmark.baseline.receiptTokens)
+})
+
+test('caches typed semantic facts and Mermaid views without displacing source evidence', async (t) => {
+  const root = await fixture()
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const context = await loadRepoContext(root)
+  context.config.semantic.enabled = true
+  context.config.semantic.maximumTokens = 260
+
+  const first = await createSemanticContext(context, 'web navigation routes')
+  assert.equal(first.cache.facts, 'miss')
+  assert.equal(first.format, 'mermaid')
+  assert.match(first.text, /flowchart LR/)
+  assert.ok(first.facts.entities > 0)
+  assert.equal(first.text.includes('web navigation routes'), false)
+
+  const warm = await createSemanticContext(context, 'web navigation routes')
+  assert.equal(warm.cache.facts, 'hit')
+  assert.equal(warm.cache.view, 'hit')
+  assert.equal(warm.cache.render, 'hit')
+  assert.match(warm.text, /depends on: declared-domain,workspace-manifest/)
+
+  const concurrent = await Promise.all([
+    createSemanticContext(context, 'web navigation routes'),
+    createSemanticContext(context, 'authentication identity'),
+  ])
+  assert.equal(concurrent.every(Boolean), true)
+
+  const pack = await createContextPack(context, 'web navigation routes', {
+    budget: 800,
+    strategy: 'mapped',
+  })
+  assert.ok(pack.semantic)
+  assert.match(pack.semantic.text, /```mermaid/)
+  assert.ok(pack.snippets.length > 0)
+  assert.ok(pack.budget.referenceTokens <= 800)
+
+  const feedback = await recordCalibrationFeedback(
+    context,
+    'web navigation routes',
+    ['apps/web/src/routes.ts'],
+  )
+  assert.equal(feedback.status, 'recorded')
+  assert.equal(feedback.semanticLearning.status, 'recorded')
+  assert.ok(feedback.semanticLearning.associations > 0)
+
+  const learned = await recordCalibrationFeedback(
+    context,
+    'where do invitees land',
+    ['apps/web/src/routes.ts'],
+  )
+  assert.equal(learned.semanticLearning.status, 'recorded')
+  const learnedView = await createSemanticContext(context, 'where do invitees land')
+  assert.equal(learnedView.learning.validatedMemoryUsed, true)
+  assert.match(learnedView.text, /workspace&#10;web/)
+
+  const cache = JSON.parse(await readFile(resolve(root, '.repo-context/semantic-context.json'), 'utf8'))
+  const learnedSignature = learnedView.learning.querySignature
+  assert.equal(cache.memory.validated[learnedSignature].entityKeys.includes('workspace:contracts'), false)
+
+  const falsePositive = await createSemanticContext(context, 'capital allocation')
+  assert.equal(falsePositive, null)
+
+  await writeFile(resolve(root, 'packages/api/src/app.ts'), '// unrelated implementation edit\n')
+  const stillWarm = await createSemanticContext(context, 'web navigation routes')
+  assert.equal(stillWarm.cache.facts, 'hit')
+
+  const mapPath = resolve(root, 'docs/architecture/repo-map.json')
+  const map = JSON.parse(await readFile(mapPath, 'utf8'))
+  map.domains.find(({ id }) => id === 'web').description = 'Browser application navigation.'
+  await writeJson(mapPath, map)
+  const invalidated = await createSemanticContext(context, 'web navigation routes')
+  assert.equal(invalidated.cache.facts, 'invalidated')
+
+  const cleared = await clearSemanticContextCache(context)
+  assert.equal(cleared.status, 'removed')
+
+  const semanticOutput = []
+  const semanticExitCode = await runCli([
+    '--root', root, 'context', 'web navigation routes', '--semantic', '--json',
+  ], {
+    stdout: { write: (value) => semanticOutput.push(value) },
+    stderr: { write: (value) => semanticOutput.push(value) },
+  })
+  assert.equal(semanticExitCode, 0)
+  assert.ok(JSON.parse(semanticOutput.join('')).data.semantic)
+
+  const cleanOutput = []
+  const cleanExitCode = await runCli([
+    '--root', root, 'cache', 'semantic', 'clean', '--json',
+  ], {
+    stdout: { write: (value) => cleanOutput.push(value) },
+    stderr: { write: (value) => cleanOutput.push(value) },
+  })
+  assert.equal(cleanExitCode, 0)
+  assert.equal(JSON.parse(cleanOutput.join('')).data.status, 'removed')
+})
+
+test('keeps semantic context supplemental and rejects unsafe cache paths', async (t) => {
+  const root = await fixture()
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const context = await loadRepoContext(root)
+  context.config.semantic.enabled = true
+
+  await writeFile(resolve(root, 'apps/web/src/routes.ts'),
+    Array.from({ length: 300 }, () => 'web navigation routes implementation detail').join('\n'),
+  )
+  const constrained = await createContextPack(context, 'web navigation routes', {
+    budget: 800,
+    strategy: 'mapped',
+    window: 500,
+    maximumLineCharacters: 1000,
+  })
+  assert.equal(constrained.snippets.length, 0)
+  assert.equal('semantic' in constrained, false)
+
+  context.config.semantic.artifactPath = '../outside.json'
+  await assert.rejects(
+    createSemanticContext(context, 'web navigation routes'),
+    ({ code }) => code === 'SEMANTIC_CACHE_PATH_UNSAFE',
+  )
+  const fallback = await createContextPack(context, 'web navigation routes', {
+    budget: 800,
+    strategy: 'mapped',
+  })
+  assert.ok(fallback.snippets.length > 0)
+  assert.equal('semantic' in fallback, false)
+})
+
+test('keeps context retrieval available when semantic cache persistence fails', async (t) => {
+  const root = await fixture()
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const context = await loadRepoContext(root)
+  context.config.semantic.enabled = true
+  await writeFile(resolve(root, '.repo-context'), 'not a cache directory\n')
+
+  const semantic = await createSemanticContext(context, 'web navigation routes')
+  assert.equal(semantic.cache.persistence, 'failed')
+  const pack = await createContextPack(context, 'web navigation routes', {
+    budget: 800,
+    strategy: 'mapped',
+  })
+  assert.ok(pack.snippets.length > 0)
 })
 
 test('runs positive and negative evaluation cases without returning source evidence', {
@@ -467,6 +699,20 @@ test('calibrates a repo-local retrieval policy and reuses it for context', async
   })
   assert.equal(exitCode, 0)
   assert.match(output.join(''), /"status": "unchanged"/)
+  const cleanOutput = []
+  const cleanExitCode = await runCli([
+    '--root', root, 'cache', 'clean', '--json',
+  ], {
+    stdout: { write: (value) => cleanOutput.push(value) },
+    stderr: { write: (value) => cleanOutput.push(value) },
+  })
+  assert.equal(cleanExitCode, 0)
+  assert.equal(JSON.parse(cleanOutput.join('')).data.status, 'removed')
+  const removed = await clearCalibrationCache(context)
+  assert.equal(removed.status, 'missing')
+  assert.equal((await readCalibration(context)).available, false)
+  const missing = await clearCalibrationCache(context)
+  assert.equal(missing.status, 'missing')
 })
 
 test('traverses workspace dependencies while retaining semantic domains', async (t) => {

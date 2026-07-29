@@ -1,0 +1,89 @@
+{
+  "version": 1,
+  "views": [
+    {
+      "id": "frontend-dependencies",
+      "type": "workspace-flow",
+      "lens": "frontend",
+      "domains": ["web"],
+      "include": "dependencies"
+    },
+    {
+      "id": "frontend-routes",
+      "type": "react-router-flow",
+      "lens": "frontend",
+      "path": "apps/web/app/routes.ts"
+    },
+    {
+      "id": "data-dependencies",
+      "type": "workspace-flow",
+      "lens": "data",
+      "domains": ["api", "storage"],
+      "include": "dependencies"
+    },
+    {
+      "id": "core-data-model",
+      "type": "drizzle-er",
+      "lens": "data",
+      "path": "packages/storage/drizzle/meta/latest_snapshot.json",
+      "seeds": ["users"],
+      "hops": 1
+    },
+    {
+      "id": "authentication-evidence",
+      "type": "concept-mindmap",
+      "lens": "authentication",
+      "concept": "authentication"
+    },
+    {
+      "id": "api-contract-evidence",
+      "type": "concept-mindmap",
+      "lens": "contracts",
+      "concept": "api-contracts"
+    }
+  ],
+  "combinationSets": [
+    {
+      "id": "frontend-bundles",
+      "components": ["frontend-dependencies", "frontend-routes"],
+      "preferred": [
+        ["frontend-routes"],
+        ["frontend-routes", "frontend-dependencies"]
+      ]
+    },
+    {
+      "id": "data-bundles",
+      "components": ["data-dependencies", "core-data-model"],
+      "preferred": [
+        ["core-data-model"],
+        ["core-data-model", "data-dependencies"]
+      ]
+    },
+    {
+      "id": "authentication-bundles",
+      "components": [
+        "authentication-evidence",
+        "frontend-dependencies",
+        "frontend-routes",
+        "data-dependencies"
+      ],
+      "maximumComponents": 3,
+      "preferred": [
+        ["authentication-evidence", "frontend-routes"],
+        ["authentication-evidence", "frontend-routes", "frontend-dependencies"]
+      ]
+    },
+    {
+      "id": "contract-bundles",
+      "components": [
+        "api-contract-evidence",
+        "data-dependencies",
+        "core-data-model"
+      ],
+      "preferred": [
+        ["api-contract-evidence", "data-dependencies"],
+        ["api-contract-evidence", "data-dependencies", "core-data-model"]
+      ]
+    }
+  ]
+}

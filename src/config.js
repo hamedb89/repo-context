@@ -51,6 +51,17 @@ export const defaultConfig = Object.freeze({
     minimumPositiveRecall: 0.8,
     minimumNegativeAbstention: 0.9,
   },
+  semantic: {
+    enabled: false,
+    artifactPath: null,
+    maximumTokens: 260,
+    maximumEntities: 14,
+    maximumDepth: 2,
+    maximumSeeds: 3,
+    maximumViews: 128,
+    maximumMemoryEntries: 256,
+    learning: 'passive',
+  },
 })
 
 const merge = (base, override) => ({
@@ -68,6 +79,7 @@ const merge = (base, override) => ({
   commands: { ...base.commands, ...override.commands },
   benchmark: { ...base.benchmark, ...override.benchmark },
   calibration: { ...base.calibration, ...override.calibration },
+  semantic: { ...base.semantic, ...override.semantic },
 })
 
 export const loadRepoContext = async (rootDirectory, options = {}) => {

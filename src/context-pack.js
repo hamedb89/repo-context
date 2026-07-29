@@ -3,6 +3,7 @@ import { calibrateRepository, readCalibration } from './calibration.js'
 import { RepoContextError } from './errors.js'
 import { readRepositoryFile } from './repository-file.js'
 import { searchRepository } from './repo-discovery.js'
+import { createSemanticContext } from './semantic-context.js'
 import { retrieveTaskCandidates } from './task-retrieval.js'
 
 const clipLine = (line, maximumCharacters) =>
@@ -42,6 +43,7 @@ const packPayload = ({
   confidence,
   budget,
   snippets,
+  semantic,
   candidateCount,
   skippedUnreadableFiles,
 }) => ({
@@ -51,7 +53,7 @@ const packPayload = ({
   strategy,
   source,
   confidence,
-  summary: `${snippets.length} source slice(s) selected within a ${budget}-token budget.`,
+  summary: `${snippets.length} source slice(s)${semantic ? ' and one semantic map' : ''} selected within a ${budget}-token budget.`,
   budget: {
     requestedTokens: budget,
     estimatedTokens: 0,
@@ -59,6 +61,7 @@ const packPayload = ({
     exact: false,
   },
   snippets,
+  ...(semantic ? { semantic } : {}),
   coverage: {
     matchedFiles: candidateCount,
     selectedFiles: snippets.length,
@@ -120,6 +123,28 @@ export const createContextPack = async (context, query, options = {}) => {
   const discoveredCandidates = uniqueMatches(
     search.discoveryCandidates ?? search.matches ?? search.candidates,
   )
+  let semantic = null
+  try {
+    semantic = await createSemanticContext(context, query, {
+      enabled: options.semantic,
+      maximumTokens: Math.min(
+        context.config.semantic.maximumTokens,
+        Math.max(1, Math.floor(budget / 2)),
+      ),
+    })
+  } catch {
+    // Semantic context is supplemental. Retrieval remains available if its
+    // local cache is unsafe, unavailable, or corrupt.
+  }
+  if (semantic) {
+    semantic = {
+      ...semantic,
+      evidenceMode: candidates.length > 0
+        ? 'source-supported'
+        : 'map-only-advisory',
+    }
+  }
+  let activeSemantic = semantic
   const snippets = []
   let skippedUnreadableFiles = 0
   for (const match of candidates) {
@@ -137,22 +162,61 @@ export const createContextPack = async (context, query, options = {}) => {
       confidence: search.confidence,
       budget,
       snippets: [...snippets, snippet],
+      semantic: activeSemantic,
       candidateCount: candidates.length,
       skippedUnreadableFiles,
     }))
-    if (candidate.budget.referenceTokens > budget) break
+    if (candidate.budget.referenceTokens > budget) {
+      // A semantic map is supplemental evidence. It must never displace the first
+      // readable source slice for a task that has retrieval candidates.
+      if (snippets.length === 0 && activeSemantic) {
+        const withoutSemantic = finalizeTokenCounts(packPayload({
+          query,
+          strategy,
+          source: search.source,
+          confidence: search.confidence,
+          budget,
+          snippets: [...snippets, snippet],
+          semantic: null,
+          candidateCount: candidates.length,
+          skippedUnreadableFiles,
+        }))
+        if (withoutSemantic.budget.referenceTokens <= budget) {
+          activeSemantic = null
+          snippets.push(snippet)
+          continue
+        }
+      }
+      break
+    }
     snippets.push(snippet)
   }
-  const result = finalizeTokenCounts(packPayload({
+  let result = finalizeTokenCounts(packPayload({
     query,
     strategy,
     source: search.source,
     confidence: search.confidence,
     budget,
     snippets,
+    semantic: candidates.length > 0 && snippets.length === 0
+      ? null
+      : activeSemantic,
     candidateCount: candidates.length,
     skippedUnreadableFiles,
   }))
+  if (result.budget.referenceTokens > budget && activeSemantic) {
+    result = finalizeTokenCounts(packPayload({
+      query,
+      strategy,
+      source: search.source,
+      confidence: search.confidence,
+      budget,
+      snippets,
+      semantic: null,
+      candidateCount: candidates.length,
+      skippedUnreadableFiles,
+    }))
+  }
   Object.defineProperty(result, 'diagnostics', {
     enumerable: false,
     value: {

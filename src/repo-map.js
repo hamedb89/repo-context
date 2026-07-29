@@ -95,15 +95,25 @@ export const workspaceGraph = async (context) => {
     const domainWorkspaceDependencies = declaredDomainDependencies.flatMap((domainId) =>
       map.workspaces.filter((candidate) => candidate.domain === domainId).map(({ id }) => id),
     )
+    const dependencyIds = [...new Set([
+      ...workspace.dependsOn,
+      ...domainWorkspaceDependencies,
+      ...manifestDependencies,
+    ])]
     return {
       ...workspace,
       packageName: live?.packageName ?? null,
+      manifestPath: live ? `${workspace.path}/${live.manifest ?? 'package.json'}` : null,
       discovered: live !== undefined,
-      dependencyIds: [...new Set([
-        ...workspace.dependsOn,
-        ...domainWorkspaceDependencies,
-        ...manifestDependencies,
-      ])],
+      dependencyIds,
+      dependencyEvidenceById: Object.fromEntries(dependencyIds.map((dependencyId) => [
+        dependencyId,
+        [
+          ...(workspace.dependsOn.includes(dependencyId) ? ['declared-workspace'] : []),
+          ...(domainWorkspaceDependencies.includes(dependencyId) ? ['declared-domain'] : []),
+          ...(manifestDependencies.includes(dependencyId) ? ['workspace-manifest'] : []),
+        ],
+      ])),
       dependencyEvidence: manifestDependencies.length > 0 ? 'workspace-manifest' : 'declared',
     }
   })
@@ -150,6 +160,7 @@ export const discoverWorkspaceBoundaries = async (context) => {
         ))
         candidates.push({
           path: boundaryPath,
+          manifest: 'package.json',
           packageName: packageJson.name,
           dependencyNames: Object.keys({
             ...packageJson.dependencies,
@@ -173,6 +184,7 @@ export const discoverWorkspaceBoundaries = async (context) => {
   const knownNames = new Set(packageNames)
   const boundaries = candidates.map((candidate) => ({
     path: candidate.path,
+    manifest: candidate.manifest,
     packageName: candidate.packageName,
     localDependencyNames: candidate.dependencyNames.filter((name) =>
       knownNames.has(name) || prefixes.some((prefix) => name.startsWith(prefix))
@@ -183,7 +195,7 @@ export const discoverWorkspaceBoundaries = async (context) => {
     if (boundaries.some(({ path }) => path === native.path)) continue
     try {
       await readFile(resolve(context.rootDirectory, native.path, native.manifest))
-      boundaries.push({ path: native.path })
+      boundaries.push({ path: native.path, manifest: native.manifest, native: true })
     } catch {
       // Optional native boundary is absent.
     }

@@ -14,7 +14,8 @@ import { loadRepoContext } from './config.js'
 import { RepoContextError } from './errors.js'
 import { jsonWithTokenEstimate } from './output.js'
 import { createContextPack } from './context-pack.js'
-import { calibrateRepository, recordCalibrationFeedback } from './calibration.js'
+import { clearSemanticContextCache } from './semantic-context.js'
+import { calibrateRepository, clearCalibrationCache, recordCalibrationFeedback } from './calibration.js'
 import { measureRepositorySavings, recordRepositorySavings } from './usage.js'
 import {
   compactDiscoveryResult,
@@ -93,8 +94,10 @@ Usage:
   repo-context agent instructions [--json]
   repo-context where <concept> [--summary] [--json]
   repo-context search <query> [--domain <id>] [--profile <name>] [--files] [--regex] [--rg-command] [--limit <count>] [--json]
-  repo-context context <query> [--profile <name>] [--strategy <name>] [--budget <tokens>] [--window <lines>] [--limit <count>] [--json]
+  repo-context context <query> [--profile <name>] [--strategy <name>] [--budget <tokens>] [--window <lines>] [--limit <count>] [--semantic] [--json]
   repo-context calibrate [--if-stale] [--max-age-hours <hours>] [--max-cases <count>] [--json]
+  repo-context cache clean [--json]
+  repo-context cache semantic clean [--json]
   repo-context feedback record --query <task> --useful <path> [--useful <path>] [--json]
   repo-context skill print --format codex
   repo-context skill install --format codex --path <directory> [--force]
@@ -113,7 +116,7 @@ Global options:
   --config <path>    Configuration path, relative to the repository root
   --json             Emit structured JSON
   --summary          Emit compact JSON with a directional token estimate
-  --measure-savings  Compare the receipt with configured discovery-root context
+  --measure-savings  Report legacy and modeled context-token baselines
   --record-usage     Measure savings and append a local JSONL usage record
 `
 
@@ -227,6 +230,7 @@ export const runCli = async (
         budget: positiveInteger(valueAfter(commandArgs, '--budget'), '--budget', 800),
         window: nonNegativeInteger(valueAfter(commandArgs, '--window'), '--window', 3),
         limit: positiveInteger(valueAfter(commandArgs, '--limit'), '--limit', undefined),
+        semantic: commandArgs.includes('--semantic') ? true : undefined,
       })
       text = `${data.confidence.toUpperCase()}: ${data.summary}`
       estimate = true
@@ -250,6 +254,18 @@ export const runCli = async (
         : data.status === 'unchanged'
           ? 'Existing calibration is still fresh.'
           : 'Calibration did not clear validation thresholds; using the safe default.'
+    } else if (commandArgs[0] === 'cache' && commandArgs[1] === 'semantic' && commandArgs[2] === 'clean') {
+      command = 'cache semantic clean'
+      data = await clearSemanticContextCache(context)
+      text = data.status === 'removed'
+        ? 'Semantic context cache removed.'
+        : 'Semantic context cache was already absent.'
+    } else if (commandArgs[0] === 'cache' && commandArgs[1] === 'clean') {
+      command = 'cache clean'
+      data = await clearCalibrationCache(context)
+      text = data.status === 'removed'
+        ? 'Calibration cache removed.'
+        : 'Calibration cache was already absent.'
     } else if (commandArgs[0] === 'feedback' && commandArgs[1] === 'record') {
       command = 'feedback record'
       data = await recordCalibrationFeedback(

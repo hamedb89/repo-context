@@ -30,6 +30,13 @@
     "artifactPath": ".repo-context/usage.jsonl",
     "baselineProfile": "implementation"
   },
+  "semantic": {
+    "enabled": true,
+    "maximumTokens": 260,
+    "maximumEntities": 14,
+    "maximumDepth": 2,
+    "learning": "passive"
+  },
   "commands": {
     "invocation": "repo-context",
     "runner": "mise run",

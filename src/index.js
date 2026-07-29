@@ -5,8 +5,14 @@ export { runFalsificationSuite } from './falsification-suite.js'
 export { defaultConfig, loadRepoContext } from './config.js'
 export { createContextPack } from './context-pack.js'
 export {
+  clearSemanticContextCache,
+  createSemanticContext,
+  recordSemanticFeedback,
+} from './semantic-context.js'
+export {
   calibrateRepository,
   calibrationFingerprint,
+  clearCalibrationCache,
   generateCalibrationCorpus,
   optimizeRetrievalPolicy,
   placeboCalibrationCorpus,

@@ -9,6 +9,23 @@ suite hash, snapshot fingerprints, or effective-options manifest was retained
 before the private suite and disposable snapshots were removed. The numbers remain
 useful as exploratory observations, but they are not release-grade evidence.
 
+## Historical-corpus contamination
+
+A later source audit found two defects in the Git-history corpus used for calibration.
+`historyCases` derived a query and gold paths from commit `C`, then evaluated retrieval
+against the current working tree rather than `C^`. For a lexical retriever, vocabulary
+introduced by the completed change can therefore appear in its own expected files.
+`splitCases` also sorts hashed IDs rather than commit dates, so its train/validation split
+is a deterministic shuffle, not a temporal holdout.
+
+The internal diagnostics and policy fitting based on that corpus are consequently not
+valid evidence of retrieval quality or calibration improvement. The small external
+comparisons cannot rescue that claim: their fitted policies came from the contaminated
+corpus, their raw artifacts were removed, and they were already underpowered. Preserve the
+historical tables for audit context, but do not use them to support a product-effect claim.
+A replacement corpus must evaluate each task against its parent-commit snapshot and keep
+all Git-derived maps or relations strictly before the evaluation cutoff.
+
 ## Decision standard
 
 A policy is eligible when it reaches all of:
@@ -104,8 +121,8 @@ oracle gold whole files and is conditional on retrieving the expected file.
 
 | Evidence | Interpretation |
 | --- | --- |
-| Repository B's historical score increased from 0.40 to 0.80. | This is a signal worth retesting, not a validated general effect. |
-| On fresh snapshots, real calibration passed one more case than fixed and shuffled-label fallback. | The result is statistically inconclusive and the raw run cannot be reconstructed. |
+| Repository B's historical score increased from 0.40 to 0.80. | Not interpretable as a retrieval improvement because calibration used the contaminated Git-history corpus. |
+| On fresh snapshots, real calibration passed one more case than fixed and shuffled-label fallback. | Underpowered and unreproducible; it cannot validate a policy fitted on the contaminated corpus. |
 | Negative abstention and safety were reported as 1.00. | Only four negative and two safety cases were used; the original safety patterns cannot now be audited. |
 | Repository A's learned policy was rejected. | Held-out validation prevents a weak local policy from replacing the fallback. |
 | A larger earlier context budget did not improve Repository A recall. | Its bottleneck is candidate ranking or map coverage, not gate tuning or token budget. |
@@ -115,9 +132,9 @@ oracle gold whole files and is conditional on retrieving the expected file.
 
 Keep repo-local calibration as an opt-in experimental feature.
 
-- The learning claim is not yet validated.
-- The historical reject-and-fallback behavior is encouraging but needs a
-  reproducible rerun.
+- The learning claim is not validated; existing historical calibration numbers are
+  contaminated and must not be used as supporting evidence.
+- Re-run only against a parent-snapshot, temporally separated corpus.
 - Automatic adoption should not become the global default until the same experiment
   clears the decision standard across a larger and more varied repository set.
 - The next technical experiment should tune candidate-ranking weights and improve

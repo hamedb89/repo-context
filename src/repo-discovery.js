@@ -111,7 +111,7 @@ export const orientRepository = async (context) => {
       })),
       concepts: (map.concepts ?? []).map(({ id, description }) => ({ id, description })),
     },
-    capabilities: ['where', 'search', 'inspect file', 'impact', 'test affected', 'map inspect', 'map check'],
+    capabilities: ['where', 'search', 'inspect file', 'context', 'impact', 'test affected', 'map inspect', 'map check'],
     nextActions: [
       { command: `${invocation} search <query> --json`, reason: 'Find bounded source evidence.' },
       { command: `${invocation} where <concept> --json`, reason: 'Resolve a curated product concept.' },
