@@ -223,6 +223,80 @@ Every JSON response has a versioned envelope with `schemaVersion`, `status`,
 `command`, confidence, evidence, truncation, and next actions. The fast
 `UTF-8 bytes / 4` token estimate is a context-size guide, not provider billing.
 
+### Codex token usage
+
+Guard the active Codex task before starting another broad slice:
+
+```sh
+repo-context codex guard --current --mcp
+```
+
+The guard resolves `CODEX_THREAD_ID`, includes its worker and approval-review
+sessions, and returns `ok`, `warning`, or `critical`. Deterministic signals cover
+raw context pressure, cached replay, thread length, tool churn, repeated
+continuations, large or ambient-UI prompts, context compaction, approval churn,
+and oversized tool output. `--mcp` emits the compact JSON receipt expected by
+agent skills.
+
+Raise noisy thresholds persistently in `repo-context.json`. Both groups are
+partial; omitted values keep their defaults:
+
+```json
+{
+  "schemaVersion": 1,
+  "codex": {
+    "guard": {
+      "warning": {
+        "rawTokens": 35000000,
+        "userTurns": 30,
+        "ambientUiPrompts": 3
+      },
+      "critical": {
+        "rawTokens": 70000000,
+        "userTurns": 60,
+        "ambientUiPrompts": 10
+      }
+    }
+  }
+}
+```
+
+Use repeatable CLI overrides for a single run:
+
+```sh
+repo-context codex guard --current \
+  --warning-threshold toolCalls=225 \
+  --critical-threshold toolCalls=450 \
+  --mcp
+```
+
+Run `repo-context --help` for every threshold name. Warning values must not
+exceed their matching critical values. Guard receipts include the effective
+thresholds so agent integrations can verify which policy was applied.
+
+Trace historical token-count events from the local Codex session store:
+
+```sh
+repo-context codex usage --days 7 --explain
+repo-context codex usage \
+  --date 2026-07-30 \
+  --timezone Europe/Berlin \
+  --limit 20 \
+  --json
+```
+
+The report uses timestamped deltas, so a task that spans calendar days is
+attributed to the day where each model call happened. It includes cached versus
+uncached input, output and reasoning tokens, model calls, tool calls, and
+breakdowns by day, task, project, model, effort, and worker kind. Current and
+archived sessions are both included.
+
+`--explain` adds coaching for detected mega-threads, repeated short continuation
+prompts, large prompt chains, low cache reuse, and dominant subagent usage.
+Reports retain only prompt counts and character sizes—not raw prompt text or
+full filesystem paths. Use `--codex-home <path>` to inspect a non-default Codex
+data directory.
+
 ## Semantic cache and learning
 
 The local cache has four independently reusable layers:
@@ -347,6 +421,7 @@ bun run check
 Run the isolated experiments with:
 
 ```sh
+bun run experiment:graph-rescue -- --pretty
 bun run experiment:diagrams -- --pretty
 bun run experiment:semantic-diagrams -- \
   --target large=/path/to/repository \

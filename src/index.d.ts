@@ -21,6 +21,12 @@ export type RepoContextConfig = {
     artifactPath: string
     baselineProfile: string
   }
+  codex: {
+    guard: {
+      warning: CodexGuardThresholds
+      critical: CodexGuardThresholds
+    }
+  }
   commands: {
     invocation: string
     runner: string
@@ -228,6 +234,172 @@ export type RepositorySavingsEstimate = {
 }
 export function measureRepositorySavings(context: RepoContext, receipt: unknown): Promise<RepositorySavingsEstimate>
 export function recordRepositorySavings(context: RepoContext, entry: unknown): Promise<string>
+export type CodexTokenStats = {
+  inputTokens: number
+  cachedInputTokens: number
+  uncachedInputTokens: number
+  outputTokens: number
+  reasoningOutputTokens: number
+  totalTokens: number
+  turns: number
+  toolCalls: number
+  modelCalls: number
+  userPrompts: number
+  continuationPrompts: number
+  largePrompts: number
+  promptCharacters: number
+  maximumPromptCharacters: number
+  cacheHitPercent: number
+}
+export type CodexTokenUsage = {
+  schemaVersion: 1
+  source: 'codex-jsonl-token-count-events'
+  generatedAt: string
+  range: {
+    startDate: string
+    endDate: string
+    days: number
+    timeZone: string
+  }
+  coverage: {
+    filesDiscovered: number
+    filesScanned: number
+    sessionsWithUsage: number
+    tasksWithUsage: number
+    malformedRecords: number
+  }
+  privacy: {
+    promptContentIncluded: false
+    fullPathsIncluded: false
+  }
+  totals: CodexTokenStats & {
+    taskCount: number
+    sessionCount: number
+    subagentTokens: number
+    subagentSharePercent: number
+    continuationPromptPercent: number
+  }
+  byDay: Array<CodexTokenStats & { date: string; sharePercent: number }>
+  byProject: Array<CodexTokenStats & { project: string; sharePercent: number }>
+  byModel: Array<CodexTokenStats & { model: string; sharePercent: number }>
+  byEffort: Array<CodexTokenStats & { effort: string; sharePercent: number }>
+  byWorkerKind: Array<CodexTokenStats & { workerKind: string; sharePercent: number }>
+  topTasks: Array<CodexTokenStats & {
+    taskId: string
+    project: string
+    model: string
+    effort: string
+    sessionCount: number
+    activeDates: string[]
+    userTokens: number
+    subagentTokens: number
+    subagentSharePercent: number
+    continuationPromptPercent: number
+    sharePercent: number
+  }>
+  signals: Array<{
+    code: string
+    message: string
+    taskId?: string
+    sharePercent?: number
+    cacheHitPercent?: number
+    activeDays?: number
+    count?: number
+    maximumPromptCharacters?: number
+    recommendation: string
+  }>
+}
+export function analyzeCodexTokenUsage(options?: {
+  codexHome?: string
+  days?: number
+  endDate?: string
+  timeZone?: string
+  limit?: number
+  now?: Date
+}): Promise<CodexTokenUsage>
+export function formatCodexTokenUsage(
+  usage: CodexTokenUsage,
+  options?: { explain?: boolean },
+): string
+export type CodexGuardStatus = 'ok' | 'warning' | 'critical'
+export type CodexGuardSignal = {
+  code:
+    | 'high_raw_tokens'
+    | 'cached_context_replay'
+    | 'long_thread'
+    | 'tool_churn'
+    | 'repeated_continuations'
+    | 'large_prompt'
+    | 'ambient_ui_context'
+    | 'context_compaction'
+    | 'approval_churn'
+    | 'large_tool_output'
+  severity: Exclude<CodexGuardStatus, 'ok'>
+  message: string
+}
+export type CodexGuardThresholds = {
+  rawTokens: number
+  cachedReplayRawTokens: number
+  cachedInputPercent: number
+  userTurns: number
+  toolCalls: number
+  shortContinuations: number
+  largePrompts: number
+  ambientUiPrompts: number
+  contextCompactions: number
+  reviewTurns: number
+  largeToolOutputs: number
+  maximumToolOutputCharacters: number
+}
+export type CodexGuardResult = {
+  schemaVersion: 1
+  threadId: string
+  status: CodexGuardStatus
+  recommendation:
+    | 'continue'
+    | 'checkpoint_soon'
+    | 'checkpoint_and_restart'
+  thresholds: {
+    warning: CodexGuardThresholds
+    critical: CodexGuardThresholds
+  }
+  usage: {
+    rawTokens: number
+    inputTokens: number
+    cachedInputTokens: number
+    cachedInputPercent: number
+    uncachedInputTokens: number
+    outputTokens: number
+    reasoningOutputTokens: number
+  }
+  activity: {
+    sessions: number
+    userTurns: number
+    reviewTurns: number
+    toolCalls: number
+    userPrompts: number
+    shortContinuations: number
+    largePrompts: number
+    ambientUiPrompts: number
+    contextCompactions: number
+    largeToolOutputs: number
+    maxToolOutputChars: number
+  }
+  signals: CodexGuardSignal[]
+  prompting: string[]
+}
+export const codexGuardThresholds: Readonly<{
+  warning: Readonly<CodexGuardThresholds>
+  critical: Readonly<CodexGuardThresholds>
+}>
+export function readCurrentCodexGuard(options?: {
+  threadId?: string
+  codexHome?: string
+  environment?: Record<string, string | undefined>
+  warningThresholds?: Partial<CodexGuardThresholds>
+  criticalThresholds?: Partial<CodexGuardThresholds>
+}): Promise<CodexGuardResult>
+export function formatCodexGuard(result: CodexGuardResult): string
 export function jsonWithTokenEstimate(value: Record<string, unknown>, spacing?: number): string
 export function benchmarkRepositoryQueries(context: RepoContext, options?: {
   runs?: number
@@ -352,4 +524,5 @@ export function runFalsificationSuite(suitePath: string, options?: {
 export function runCli(
   args: string[],
   io?: { stdout: { write(value: string): unknown }; stderr: { write(value: string): unknown } },
+  runtime?: { environment?: Record<string, string | undefined> },
 ): Promise<number>

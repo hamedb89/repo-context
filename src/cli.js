@@ -17,6 +17,12 @@ import { createContextPack } from './context-pack.js'
 import { clearSemanticContextCache } from './semantic-context.js'
 import { calibrateRepository, clearCalibrationCache, recordCalibrationFeedback } from './calibration.js'
 import { measureRepositorySavings, recordRepositorySavings } from './usage.js'
+import { analyzeCodexTokenUsage, formatCodexTokenUsage } from './codex-usage.js'
+import {
+  codexGuardThresholds,
+  formatCodexGuard,
+  readCurrentCodexGuard,
+} from './codex-guard.js'
 import {
   compactDiscoveryResult,
   formatDiscoveryResult,
@@ -60,6 +66,26 @@ const valuesAfter = (args, name) => args.flatMap((value, index) =>
   value === name && args[index + 1] !== undefined ? [args[index + 1]] : [],
 )
 
+const thresholdOverrides = (args, optionName) => {
+  const allowed = Object.keys(codexGuardThresholds.warning)
+  const overrides = {}
+  for (let index = 0; index < args.length; index += 1) {
+    if (args[index] !== optionName) continue
+    const assignment = args[index + 1]
+    const separator = assignment?.indexOf('=') ?? -1
+    const name = separator > 0 ? assignment.slice(0, separator) : ''
+    const value = separator > 0 ? assignment.slice(separator + 1) : undefined
+    if (!allowed.includes(name)) {
+      throw new RepoContextError(
+        `${optionName} must use name=value; name must be one of: ${allowed.join(', ')}.`,
+        { code: 'ARGUMENT_INVALID' },
+      )
+    }
+    overrides[name] = positiveInteger(value, `${optionName} ${name}`, undefined)
+  }
+  return overrides
+}
+
 const positionalArgs = (args, valuedOptions) => {
   const values = []
   for (let index = 0; index < args.length; index += 1) {
@@ -75,10 +101,16 @@ const positionalArgs = (args, valuedOptions) => {
 
 const codexSkill = (invocation) => `---
 name: repo-context
-description: Use bounded repository-context queries before broad exploration or verification decisions.
+description: Use bounded repository-context queries before broad exploration, and guard active Codex context before continuing broad or long-running work.
 ---
 
 # Repository context
+
+Before a bare continuation, scope change, or another broad implementation slice, run:
+
+\`${invocation} codex guard --current --mcp\`
+
+Run the guard at most once per turn. Continue normally for \`ok\`. For \`warning\`, finish only the current bounded slice and produce a compact handoff. For \`critical\`, do not start another broad slice; produce a handoff and fresh-task prompt unless the user explicitly says to continue anyway.
 
 For repository-scoped work, start with:
 
@@ -98,6 +130,8 @@ Usage:
   repo-context calibrate [--if-stale] [--max-age-hours <hours>] [--max-cases <count>] [--json]
   repo-context cache clean [--json]
   repo-context cache semantic clean [--json]
+  repo-context codex guard --current [--codex-home <path>] [--warning-threshold <name>=<value>] [--critical-threshold <name>=<value>] [--mcp] [--json]
+  repo-context codex usage [--days <count>] [--date <YYYY-MM-DD>] [--timezone <name>] [--codex-home <path>] [--limit <count>] [--explain] [--json]
   repo-context feedback record --query <task> --useful <path> [--useful <path>] [--json]
   repo-context skill print --format codex
   repo-context skill install --format codex --path <directory> [--force]
@@ -115,14 +149,19 @@ Global options:
   --root <path>      Repository root (defaults to the current directory)
   --config <path>    Configuration path, relative to the repository root
   --json             Emit structured JSON
+  --mcp              Emit compact, non-interactive machine JSON
   --summary          Emit compact JSON with a directional token estimate
   --measure-savings  Report legacy and modeled context-token baselines
   --record-usage     Measure savings and append a local JSONL usage record
+
+Codex guard threshold names:
+  ${Object.keys(codexGuardThresholds.warning).join(', ')}
 `
 
 export const runCli = async (
   args,
   io = { stdout: process.stdout, stderr: process.stderr },
+  runtime = {},
 ) => {
   try {
     if (args.length === 0 || args.includes('--help') || args.includes('-h')) {
@@ -133,13 +172,16 @@ export const runCli = async (
     const context = await loadRepoContext(rootDirectory, {
       configPath: valueAfter(args, '--config'),
     })
-    const json = args.includes('--json')
+    const mcp = args.includes('--mcp')
+    const json = mcp || args.includes('--json')
     const summary = args.includes('--summary')
+    const environment = runtime.environment ?? process.env
     const measureSavings = args.includes('--measure-savings') || args.includes('--record-usage')
     const recordUsage = args.includes('--record-usage')
     const commandArgs = args.filter((value, index) => {
       const previous = args[index - 1]
       return value !== '--json'
+        && value !== '--mcp'
         && value !== '--summary'
         && value !== '--measure-savings'
         && value !== '--record-usage'
@@ -266,6 +308,40 @@ export const runCli = async (
       text = data.status === 'removed'
         ? 'Calibration cache removed.'
         : 'Calibration cache was already absent.'
+    } else if (commandArgs[0] === 'codex' && commandArgs[1] === 'guard') {
+      if (!commandArgs.includes('--current')) {
+        throw new RepoContextError(
+          'codex guard requires --current.',
+          { code: 'CODEX_GUARD_CURRENT_REQUIRED' },
+        )
+      }
+      command = 'codex guard'
+      data = await readCurrentCodexGuard({
+        environment,
+        codexHome: valueAfter(commandArgs, '--codex-home'),
+        warningThresholds: {
+          ...context.config.codex.guard.warning,
+          ...thresholdOverrides(commandArgs, '--warning-threshold'),
+        },
+        criticalThresholds: {
+          ...context.config.codex.guard.critical,
+          ...thresholdOverrides(commandArgs, '--critical-threshold'),
+        },
+      })
+      text = formatCodexGuard(data)
+    } else if (commandArgs[0] === 'codex' && commandArgs[1] === 'usage') {
+      command = 'codex usage'
+      data = await analyzeCodexTokenUsage({
+        days: positiveInteger(valueAfter(commandArgs, '--days'), '--days', 7),
+        endDate: valueAfter(commandArgs, '--date'),
+        timeZone: valueAfter(commandArgs, '--timezone'),
+        codexHome: valueAfter(commandArgs, '--codex-home')
+          ?? environment.CODEX_HOME?.trim(),
+        limit: positiveInteger(valueAfter(commandArgs, '--limit'), '--limit', 10),
+      })
+      text = formatCodexTokenUsage(data, {
+        explain: commandArgs.includes('--explain'),
+      })
     } else if (commandArgs[0] === 'feedback' && commandArgs[1] === 'record') {
       command = 'feedback record'
       data = await recordCalibrationFeedback(
@@ -463,9 +539,10 @@ export const runCli = async (
           envelope.savingsEstimate.artifactPath = artifactPath
         }
       }
+      const spacing = summary || mcp ? undefined : 2
       io.stdout.write(`${estimate
-        ? jsonWithTokenEstimate(envelope, summary ? undefined : 2)
-        : JSON.stringify(envelope, null, summary ? undefined : 2)}\n`)
+        ? jsonWithTokenEstimate(envelope, spacing)
+        : JSON.stringify(envelope, null, spacing)}\n`)
     } else {
       io.stdout.write(`${text}\n`)
     }
@@ -487,7 +564,7 @@ export const runCli = async (
         message: normalized.message,
         ...(normalized.data === undefined ? {} : { data: normalized.data }),
       },
-    }, null, 2)}\n`)
+    }, null, args.includes('--mcp') ? undefined : 2)}\n`)
     return 1
   }
 }

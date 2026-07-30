@@ -56,4 +56,10 @@ export {
   workspaceGraph,
 } from './repo-map.js'
 export { measureRepositorySavings, recordRepositorySavings } from './usage.js'
+export { analyzeCodexTokenUsage, formatCodexTokenUsage } from './codex-usage.js'
+export {
+  codexGuardThresholds,
+  formatCodexGuard,
+  readCurrentCodexGuard,
+} from './codex-guard.js'
 export { runCli } from './cli.js'

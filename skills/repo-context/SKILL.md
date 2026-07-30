@@ -1,9 +1,21 @@
 ---
 name: repo-context
-description: Use this skill for repository-specific discovery, impact analysis, and verification planning in a repository configured with repo-context.
+description: Use for repository-specific discovery, impact analysis, and verification planning in a repository configured with repo-context, and before continuing broad or long-running Codex tasks that may need a checkpoint.
 ---
 
 # Repository Context
+
+Before a bare continuation, scope change, or another broad implementation
+slice, run:
+
+```sh
+repo-context codex guard --current --mcp
+```
+
+Run the guard at most once per turn. Continue normally for `ok`. For `warning`,
+finish only the current bounded slice and produce a compact handoff. For
+`critical`, do not start another broad slice; produce a handoff and fresh-task
+prompt unless the user explicitly says to continue anyway.
 
 At the start of repository-scoped work, run:
 

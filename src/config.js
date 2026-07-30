@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { isAbsolute, resolve } from 'node:path'
 
+import { codexGuardThresholds } from './codex-guard.js'
 import { RepoContextError } from './errors.js'
 
 export const defaultConfig = Object.freeze({
@@ -25,6 +26,12 @@ export const defaultConfig = Object.freeze({
   usage: {
     artifactPath: '.repo-context/usage.jsonl',
     baselineProfile: 'default',
+  },
+  codex: {
+    guard: {
+      warning: codexGuardThresholds.warning,
+      critical: codexGuardThresholds.critical,
+    },
   },
   commands: {
     invocation: 'repo-context',
@@ -76,6 +83,22 @@ const merge = (base, override) => ({
     profiles: { ...base.search.profiles, ...override.search?.profiles },
   },
   usage: { ...base.usage, ...override.usage },
+  codex: {
+    ...base.codex,
+    ...override.codex,
+    guard: {
+      ...base.codex.guard,
+      ...override.codex?.guard,
+      warning: {
+        ...base.codex.guard.warning,
+        ...override.codex?.guard?.warning,
+      },
+      critical: {
+        ...base.codex.guard.critical,
+        ...override.codex?.guard?.critical,
+      },
+    },
+  },
   commands: { ...base.commands, ...override.commands },
   benchmark: { ...base.benchmark, ...override.benchmark },
   calibration: { ...base.calibration, ...override.calibration },
