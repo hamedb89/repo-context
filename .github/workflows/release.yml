@@ -30,7 +30,7 @@ jobs:
           version: bunx changeset version
           publish: bunx changeset publish
           title: "chore: release packages"
-          commit: chore: release packages
+          commit: "chore: release packages"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NPM_CONFIG_PROVENANCE: true
