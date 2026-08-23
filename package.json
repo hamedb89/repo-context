@@ -1,6 +1,8 @@
 {
-  "name": "@hamedb89/repo-context",
-  "version": "0.5.2",
+  "name": "repo-context-workspace",
+  "version": "0.0.0",
+  "private": true,
+  "workspaces": ["packages/*"],
   "description": "Bounded, verifiable repository context for agents and developer tools.",
   "keywords": [
     "repository",
@@ -12,23 +14,8 @@
   "author": "Hamed Bahrami",
   "type": "module",
   "packageManager": "bun@1.3.14",
-  "bin": {
-    "repo-context": "bin/repo-context.js"
-  },
-  "exports": {
-    ".": {
-      "types": "./src/index.d.ts",
-      "import": "./src/index.js"
-    }
-  },
   "files": [
-    "bin",
-    "docs",
-    "examples",
-    "schema",
-    "skills",
-    "src",
-    "README.md"
+    "packages"
   ],
   "repository": {
     "type": "git",
@@ -43,19 +30,30 @@
   },
   "scripts": {
     "test": "bun test",
+    "test:vitest": "vitest run",
     "test:node": "node --test",
+    "lint": "oxlint packages scripts tooling test experiments vitest.config.js",
+    "format": "oxfmt packages scripts tooling test experiments vitest.config.js",
+    "format:check": "oxfmt --check packages scripts tooling test experiments vitest.config.js",
     "experiment:diagrams": "bun experiments/markdown-diagram-context.js",
     "experiment:graph-rescue": "bun experiments/graph-rescue-experiment.js",
     "experiment:graph-rescue:history": "bun experiments/historical-workspace-graph-rescue.js",
     "experiment:semantic-diagrams": "bun experiments/semantic-mermaid-views.js",
     "experiment:prompts": "bun experiments/prompt-context-experiment.js",
-    "check": "bun test && node --check src/*.js && node --check bin/repo-context.js && node --test"
+    "check": "bun test && bun run test:vitest && bun run lint && bun run format:check && node --check packages/repo-context/src/*.js && node --check packages/repo-context/bin/repo-context.js && node --check packages/repo-context-cli/bin/repo-context.js && node --test",
+    "pack:library": "bun pm pack packages/repo-context",
+    "pack:cli": "bun pm pack packages/repo-context-cli",
+    "smoke:pack": "node scripts/pack-smoke.js"
   },
   "engines": {
     "node": ">=20"
   },
   "license": "MIT",
-  "dependencies": {
-    "@dqbd/tiktoken": "^1.0.22"
+  "dependencies": {},
+  "devDependencies": {
+    "@changesets/cli": "^2.29.7",
+    "oxfmt": "^0.64.0",
+    "oxlint": "^1.79.0",
+    "vitest": "^4.1.11"
   }
 }

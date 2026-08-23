@@ -6,25 +6,25 @@
       "aliases": ["repo-context", "discovery"],
       "description": "Bounded, verifiable repository discovery for agents and developer tools.",
       "domains": ["core"],
-      "entryPoints": ["src/cli.js", "src/index.js"],
-      "contracts": ["schema/config.schema.json", "schema/repo-map.schema.json"],
+      "entryPoints": ["packages/repo-context/src/cli.js", "packages/repo-context/src/index.js"],
+      "contracts": ["packages/repo-context/schema/config.schema.json", "packages/repo-context/schema/repo-map.schema.json"],
       "tests": ["test/repo-context.test.js"]
     }
   ],
   "domains": [
     {
       "id": "core",
-      "boundary": "src",
+      "boundary": "packages/repo-context/src",
       "description": "CLI, configuration, repository mapping, and discovery engine.",
       "dependsOn": [],
       "landmarks": [
         {
-          "path": "src/cli.js",
+        "path": "packages/repo-context/src/cli.js",
           "role": "application-entry",
           "flows": ["command-dispatch"]
         },
         {
-          "path": "src/repo-discovery.js",
+        "path": "packages/repo-context/src/repo-discovery.js",
           "role": "discovery-engine",
           "flows": ["repository-discovery"]
         }

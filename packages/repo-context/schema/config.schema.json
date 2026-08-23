@@ -1,0 +1,158 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://repo-context.dev/schema/config.schema.json",
+  "title": "repo-context configuration",
+  "type": "object",
+  "required": ["schemaVersion"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "mapPath": { "type": "string" },
+    "context": {
+      "type": "object",
+      "properties": {
+        "traceName": { "type": "string" },
+        "artifactPath": { "type": "string" },
+        "required": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "diagnostics": {
+      "type": "object",
+      "properties": { "artifactPath": { "type": "string" } },
+      "additionalProperties": false
+    },
+    "workspace": {
+      "type": "object",
+      "properties": {
+        "roots": { "type": "array", "items": { "type": "string" } },
+        "localPackagePrefixes": { "type": "array", "items": { "type": "string" } },
+        "nativeBoundaries": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["path", "manifest"],
+            "properties": {
+              "path": { "type": "string" },
+              "manifest": { "type": "string" }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "markers": {
+      "type": "object",
+      "properties": { "prefix": { "type": "string" } },
+      "additionalProperties": false
+    },
+    "source": {
+      "type": "object",
+      "properties": {
+        "ignoredPaths": { "type": "array", "items": { "type": "string" } }
+      },
+      "additionalProperties": false
+    },
+    "search": {
+      "type": "object",
+      "properties": {
+        "profiles": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "roots": { "type": "array", "items": { "type": "string" } },
+              "ignoredPaths": { "type": "array", "items": { "type": "string" } },
+              "include": { "type": "array", "items": { "type": "string" } },
+              "exclude": { "type": "array", "items": { "type": "string" } },
+              "limit": { "type": "integer", "minimum": 1 }
+            },
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "usage": {
+      "type": "object",
+      "properties": {
+        "artifactPath": { "type": "string" },
+        "baselineProfile": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "codex": {
+      "type": "object",
+      "properties": {
+        "guard": {
+          "type": "object",
+          "properties": {
+            "warning": { "$ref": "#/$defs/codexGuardThresholds" },
+            "critical": { "$ref": "#/$defs/codexGuardThresholds" }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "commands": {
+      "type": "object",
+      "properties": {
+        "invocation": { "type": "string", "minLength": 1 },
+        "runner": { "type": "string", "minLength": 1 },
+        "testsByWorkspace": { "type": "object" },
+        "testsByDomain": { "type": "object" }
+      }
+    },
+    "benchmark": { "type": "object" },
+    "calibration": {
+      "type": "object",
+      "properties": {
+        "artifactPath": { "type": ["string", "null"] },
+        "feedbackPath": { "type": ["string", "null"] },
+        "auto": { "type": "boolean" },
+        "maximumAgeHours": { "type": "number", "exclusiveMinimum": 0 },
+        "maximumCases": { "type": "integer", "minimum": 4 },
+        "minimumPositiveRecall": { "type": "number", "minimum": 0, "maximum": 1 },
+        "minimumNegativeAbstention": { "type": "number", "minimum": 0, "maximum": 1 }
+      },
+      "additionalProperties": false
+    },
+    "semantic": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "artifactPath": { "type": ["string", "null"] },
+        "maximumTokens": { "type": "integer", "minimum": 1 },
+        "maximumEntities": { "type": "integer", "minimum": 1 },
+        "maximumDepth": { "type": "integer", "minimum": 0 },
+        "maximumSeeds": { "type": "integer", "minimum": 1 },
+        "maximumViews": { "type": "integer", "minimum": 1 },
+        "maximumMemoryEntries": { "type": "integer", "minimum": 1 },
+        "learning": { "enum": ["off", "passive"] }
+      },
+      "additionalProperties": false
+    }
+  },
+  "$defs": {
+    "codexGuardThresholds": {
+      "type": "object",
+      "properties": {
+        "rawTokens": { "type": "integer", "minimum": 1 },
+        "cachedReplayRawTokens": { "type": "integer", "minimum": 1 },
+        "cachedInputPercent": { "type": "integer", "minimum": 1 },
+        "userTurns": { "type": "integer", "minimum": 1 },
+        "toolCalls": { "type": "integer", "minimum": 1 },
+        "shortContinuations": { "type": "integer", "minimum": 1 },
+        "largePrompts": { "type": "integer", "minimum": 1 },
+        "ambientUiPrompts": { "type": "integer", "minimum": 1 },
+        "contextCompactions": { "type": "integer", "minimum": 1 },
+        "reviewTurns": { "type": "integer", "minimum": 1 },
+        "largeToolOutputs": { "type": "integer", "minimum": 1 },
+        "maximumToolOutputCharacters": { "type": "integer", "minimum": 1 }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

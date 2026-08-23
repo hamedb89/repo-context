@@ -7,6 +7,20 @@
   "properties": {
     "schemaVersion": { "const": 1 },
     "mapPath": { "type": "string" },
+    "context": {
+      "type": "object",
+      "properties": {
+        "traceName": { "type": "string" },
+        "artifactPath": { "type": "string" },
+        "required": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "diagnostics": {
+      "type": "object",
+      "properties": { "artifactPath": { "type": "string" } },
+      "additionalProperties": false
+    },
     "workspace": {
       "type": "object",
       "properties": {

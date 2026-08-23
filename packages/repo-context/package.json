@@ -1,0 +1,41 @@
+{
+  "name": "@hamedb89/repo-context",
+  "version": "0.6.0",
+  "description": "Bounded, verifiable repository context for agents and developer tools.",
+  "homepage": "https://github.com/hamedb89/repo-context#readme",
+  "bugs": {
+    "url": "https://github.com/hamedb89/repo-context/issues"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/hamedb89/repo-context.git"
+  },
+  "files": [
+    "src",
+    "schema",
+    "docs",
+    "examples",
+    "skills",
+    "README.md"
+  ],
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "import": "./src/index.js"
+    },
+    "./internal-cli": {
+      "import": "./src/cli.js"
+    }
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@dqbd/tiktoken": "^1.0.22"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

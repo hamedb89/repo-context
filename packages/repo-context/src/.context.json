@@ -1,0 +1,13 @@
+{
+  "domain": "core",
+  "responsibility": "CLI, repository discovery, context compilation, and agent-facing evidence queries",
+  "concepts": {
+    "repository-context": "../src/index.js",
+    "context-compiler": "context-trace.js"
+  },
+  "invariants": [
+    "Source evidence remains authoritative over generated graph output",
+    "All emitted paths are repository-relative"
+  ],
+  "tags": ["core", "client-safe"]
+}

@@ -12,3 +12,7 @@ run = "bun run check"
 [tasks.orient]
 description = "Dogfood repo-context against this repository"
 run = "bun bin/repo-context.js orient --json"
+
+[tasks.release]
+description = "Create a reviewed Changeset release request"
+run = "bun bin/f release patch"

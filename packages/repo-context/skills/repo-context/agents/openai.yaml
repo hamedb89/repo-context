@@ -1,0 +1,4 @@
+interface:
+  display_name: 'Repository Context'
+  short_description: 'Orient repositories and guard task context'
+  default_prompt: 'Use $repo-context to orient this repository and check whether the active task should continue.'

@@ -1,5 +1,16 @@
 # repo-context
 
+This repository is a Bun workspace with one public package and internal package seams:
+
+- `@hamedb89/repo-context`: core graph, traces, context hydration, and public APIs.
+- `@hamedb89/repo-context-cli`: private CLI implementation package.
+- `@hamedb89/repo-context-discovery`: private discovery boundary.
+- `@hamedb89/repo-context-benchmarks`: private benchmark boundary.
+
+The CLI package is an internal dependency-management seam and is not published
+or exposed as an npm install target. Only the core package is released through
+Changesets.
+
 `repo-context` compiles a large repository into small, evidence-linked Markdown
 diagrams and source slices for coding agents.
 

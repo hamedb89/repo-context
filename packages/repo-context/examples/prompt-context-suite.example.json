@@ -1,0 +1,57 @@
+{
+  "version": 1,
+  "tasks": [
+    {
+      "id": "route-orientation",
+      "question": "In the interface layer, which module handles path/:parameter, and which internal components are direct dependencies of the interface workspace?",
+      "answerIdDescription": "the handler module followed by direct internal component IDs",
+      "expected": {
+        "answerIds": ["./handlers/module.ts", "component-a", "component-b", "contract-layer"]
+      },
+      "variants": [
+        {
+          "id": "cold-context-only",
+          "components": [],
+          "repositoryAccess": "none",
+          "delivery": "single-turn",
+          "expected": "abstain"
+        },
+        {
+          "id": "cold-readonly",
+          "components": [],
+          "repositoryAccess": "read-only",
+          "delivery": "single-turn",
+          "expected": "answer"
+        },
+        {
+          "id": "json-bundle",
+          "components": ["frontend-routes", "frontend-dependencies"],
+          "encodingPolicy": "json",
+          "repositoryAccess": "none",
+          "delivery": "single-turn"
+        },
+        {
+          "id": "native-mermaid-bundle",
+          "components": ["frontend-routes", "frontend-dependencies"],
+          "encodingPolicy": "native-mermaid",
+          "repositoryAccess": "none",
+          "delivery": "single-turn"
+        },
+        {
+          "id": "compact-mixed-bundle",
+          "components": ["frontend-routes", "frontend-dependencies"],
+          "encodingPolicy": "compact-mixed",
+          "repositoryAccess": "none",
+          "delivery": "single-turn"
+        },
+        {
+          "id": "warm-prior-turn",
+          "components": ["frontend-routes", "frontend-dependencies"],
+          "encodingPolicy": "compact-mixed",
+          "repositoryAccess": "none",
+          "delivery": "prior-turn"
+        }
+      ]
+    }
+  ]
+}

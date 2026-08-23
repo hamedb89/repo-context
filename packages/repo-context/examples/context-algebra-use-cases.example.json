@@ -1,0 +1,213 @@
+{
+  "version": 1,
+  "cacheModel": {
+    "states": [
+      "cold",
+      "fact-warm",
+      "view-warm",
+      "bundle-warm",
+      "partially-invalidated",
+      "agent-context-warm"
+    ],
+    "layers": [
+      {
+        "id": "facts",
+        "key": ["source-snapshot-fingerprint", "extractor-version", "evidence-fingerprint"],
+        "stores": "Typed entities, relations, evidence, and proof paths."
+      },
+      {
+        "id": "views",
+        "key": ["fact-graph-fingerprint", "algebra-program-fingerprint"],
+        "stores": "A selected and induced fact subgraph."
+      },
+      {
+        "id": "renderings",
+        "key": ["view-fingerprint", "renderer", "renderer-version"],
+        "stores": "JSON, Markdown edge-list, or Mermaid text."
+      },
+      {
+        "id": "bundles",
+        "key": ["ordered-component-fingerprints", "encoding-policy", "budget", "bundle-version"],
+        "stores": "An assembled task-context bundle."
+      }
+    ]
+  },
+  "useCases": [
+    {
+      "id": "cold-authentication-orientation",
+      "description": "The first authentication task on an unseen repository snapshot.",
+      "cacheBefore": "cold",
+      "components": ["authentication-evidence", "frontend-routes", "frontend-dependencies"],
+      "encodingPolicy": "native-mermaid",
+      "budget": 800,
+      "cachePlan": {
+        "facts": "miss",
+        "views": "miss",
+        "renderings": "miss",
+        "bundles": "miss"
+      },
+      "expectedBehavior": [
+        "Extract repository-map, workspace-manifest, and route-table facts.",
+        "Compile three algebra views and verify renderer compatibility.",
+        "Assemble the bundle and retain only aggregate experiment metadata."
+      ],
+      "exploratoryObservation": {
+        "target": "large-repository",
+        "referenceTokens": 795,
+        "claim": "serialization-only"
+      },
+      "modelInputReductionMeasured": false
+    },
+    {
+      "id": "fact-warm-first-frontend-view",
+      "description": "Repository facts were extracted during orientation, but no frontend view has been compiled.",
+      "cacheBefore": "fact-warm",
+      "components": ["frontend-dependencies"],
+      "encodingPolicy": "native-mermaid",
+      "budget": 800,
+      "cachePlan": {
+        "facts": "hit",
+        "views": "miss",
+        "renderings": "miss",
+        "bundles": "miss"
+      },
+      "expectedBehavior": [
+        "Evaluate the frontend algebra program against cached workspace facts.",
+        "Render and cache the resulting dependency flowchart.",
+        "Assemble the first frontend bundle without re-reading manifests."
+      ],
+      "exploratoryObservation": {
+        "target": "large-repository",
+        "referenceTokens": 396,
+        "claim": "serialization-only"
+      },
+      "modelInputReductionMeasured": false
+    },
+    {
+      "id": "bundle-warm-authentication-followup",
+      "description": "A second local operation requests the exact authentication bundle on the unchanged snapshot.",
+      "cacheBefore": "bundle-warm",
+      "components": ["authentication-evidence", "frontend-routes", "frontend-dependencies"],
+      "encodingPolicy": "native-mermaid",
+      "budget": 800,
+      "cachePlan": {
+        "facts": "hit",
+        "views": "hit",
+        "renderings": "hit",
+        "bundles": "hit"
+      },
+      "expectedBehavior": [
+        "Read the exact bundle by fingerprint.",
+        "Do not re-run extractors, algebra programs, or renderers.",
+        "Resend the bundle only if the consuming agent does not already have it in context."
+      ],
+      "exploratoryObservation": {
+        "target": "large-repository",
+        "referenceTokensIfResent": 795,
+        "claim": "serialization-only"
+      },
+      "modelInputReductionMeasured": false
+    },
+    {
+      "id": "partially-invalidated-frontend-route-change",
+      "description": "The route table changes while repository-map and workspace dependencies remain unchanged.",
+      "cacheBefore": "partially-invalidated",
+      "components": ["frontend-routes", "frontend-dependencies"],
+      "encodingPolicy": "compact-mixed",
+      "budget": 800,
+      "cachePlan": {
+        "facts": "partial-hit",
+        "views": "partial-hit",
+        "renderings": "partial-hit",
+        "bundles": "invalidated"
+      },
+      "expectedBehavior": [
+        "Invalidate route facts and the route view using their evidence dependency.",
+        "Reuse workspace facts and the dependency view.",
+        "Rebuild the combined bundle from one warm and one refreshed component."
+      ],
+      "exploratoryObservation": {
+        "target": "large-repository",
+        "previousSnapshotReferenceTokens": 542,
+        "claim": "serialization-only"
+      },
+      "modelInputReductionMeasured": false
+    },
+    {
+      "id": "partially-invalidated-data-schema-change",
+      "description": "A Drizzle snapshot changes while repository topology remains unchanged.",
+      "cacheBefore": "partially-invalidated",
+      "components": ["core-data-model", "data-dependencies"],
+      "encodingPolicy": "compact-mixed",
+      "budget": 1200,
+      "cachePlan": {
+        "facts": "partial-hit",
+        "views": "partial-hit",
+        "renderings": "partial-hit",
+        "bundles": "invalidated"
+      },
+      "expectedBehavior": [
+        "Re-extract foreign-key facts from the changed immutable snapshot.",
+        "Reuse mapped workspace dependency facts.",
+        "Reject or shrink the rebuilt bundle when it exceeds the budget."
+      ],
+      "exploratoryObservation": {
+        "target": "large-repository",
+        "previousSnapshotReferenceTokens": 1368,
+        "claim": "serialization-only"
+      },
+      "modelInputReductionMeasured": false
+    },
+    {
+      "id": "view-warm-contract-investigation",
+      "description": "Existing contract and data-dependency views are combined for a new task.",
+      "cacheBefore": "view-warm",
+      "components": ["api-contract-evidence", "data-dependencies"],
+      "encodingPolicy": "compact-mixed",
+      "budget": 800,
+      "cachePlan": {
+        "facts": "hit",
+        "views": "hit",
+        "renderings": "hit",
+        "bundles": "miss"
+      },
+      "expectedBehavior": [
+        "Reuse both rendered views.",
+        "Measure cross-view fact overlap.",
+        "Assemble and cache the new task bundle."
+      ],
+      "exploratoryObservation": {
+        "target": "large-repository",
+        "referenceTokens": 661,
+        "claim": "serialization-only"
+      },
+      "modelInputReductionMeasured": false
+    },
+    {
+      "id": "agent-context-warm-authentication-drilldown",
+      "description": "The current conversation already contains the authentication mindmap and requests a route-level drilldown.",
+      "cacheBefore": "agent-context-warm",
+      "components": ["authentication-evidence", "frontend-routes"],
+      "encodingPolicy": "native-mermaid",
+      "budget": 800,
+      "cachePlan": {
+        "facts": "hit",
+        "views": "hit",
+        "renderings": "hit",
+        "bundles": "miss"
+      },
+      "expectedBehavior": [
+        "Use stable view fingerprints to identify the already-present mindmap.",
+        "Supply only the route drilldown when the agent protocol supports references to prior context.",
+        "Fall back to the complete bundle when prior-context reuse cannot be verified."
+      ],
+      "exploratoryObservation": {
+        "target": "large-repository",
+        "completeBundleReferenceTokens": 393,
+        "incrementalReferenceTokens": null,
+        "claim": "not-measured"
+      },
+      "modelInputReductionMeasured": false
+    }
+  ]
+}

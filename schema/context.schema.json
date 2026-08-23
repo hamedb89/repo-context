@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://repo-context.dev/schema/context.schema.json",
+  "title": "repo-context local trace",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "domain": { "type": "string", "minLength": 1 },
+    "responsibility": { "type": "string" },
+    "concepts": { "type": "object", "additionalProperties": { "type": "string", "minLength": 1 } },
+    "invariants": { "type": "array", "items": { "type": "string" } },
+    "tags": { "type": "array", "items": { "type": "string" } }
+  }
+}

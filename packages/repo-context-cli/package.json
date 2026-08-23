@@ -1,0 +1,21 @@
+{
+  "name": "@hamedb89/repo-context-cli",
+  "version": "0.6.0",
+  "private": true,
+  "description": "CLI for bounded, verifiable repository context.",
+  "license": "MIT",
+  "bin": {
+    "f": "bin/repo-context.js",
+    "repo-context": "bin/repo-context.js"
+  },
+  "files": [
+    "bin"
+  ],
+  "type": "module",
+  "dependencies": {
+    "@hamedb89/repo-context": "workspace:*"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
