@@ -1,5 +1,11 @@
 # @hamedb89/repo-context
 
+## 0.7.1
+
+### Patch Changes
+
+- e46b6ff: Release patch for @hamedb89/repo-context.
+
 ## 0.7.0
 
 ### Minor Changes

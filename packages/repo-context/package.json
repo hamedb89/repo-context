@@ -1,6 +1,6 @@
 {
   "name": "@hamedb89/repo-context",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "description": "Bounded, verifiable repository context for agents and developer tools.",
   "homepage": "https://github.com/hamedb89/repo-context#readme",
   "bugs": {
