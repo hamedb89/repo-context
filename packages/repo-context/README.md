@@ -223,6 +223,31 @@ Every JSON response has a versioned envelope with `schemaVersion`, `status`,
 `command`, confidence, evidence, truncation, and next actions. The fast
 `UTF-8 bytes / 4` token estimate is a context-size guide, not provider billing.
 
+### Worktree, verification, and usage controls
+
+The CLI also provides bounded engineering-control-plane commands:
+
+```sh
+repo-context worktree preflight --json
+repo-context worktree handoff --task auth-fix --scope packages/auth --json
+repo-context verify --plan --json
+repo-context audit tokens --limit 20 --json
+repo-context usage summarize --json
+```
+
+These outputs contain repository metadata, paths, fingerprints, counts, and
+bounded evidence. They do not include prompts, transcripts, or source contents.
+`usage summarize` reports local estimates and should not be interpreted as
+provider billing or a guarantee of agent token savings.
+
+Knowledge relationships can be audited and queried when a repository maintains a
+knowledge DSL file:
+
+```sh
+repo-context audit --knowledge docs/architecture/knowledge.dsl --json
+repo-context query 'feature("authentication") -> packages|tests' --json
+```
+
 ### Codex token usage
 
 Guard the active Codex task before starting another broad slice:

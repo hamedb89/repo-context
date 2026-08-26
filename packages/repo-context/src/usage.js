@@ -222,3 +222,73 @@ export const recordRepositorySavings = async (context, entry) => {
   );
   return path;
 };
+
+const usageNumberKeys = [
+  'requestTokens',
+  'responseTokens',
+  'referenceTokens',
+  'selectedFiles',
+  'discoveredFiles',
+];
+
+const usagePath = (context) => resolve(context.rootDirectory, context.config.usage.artifactPath);
+
+const emptyUsageTotals = () =>
+  Object.fromEntries(
+    [...usageNumberKeys, 'commands', 'recordedEntries', 'cacheHits'].map((key) => [key, 0]),
+  );
+
+const readUsageEntries = async (context) => {
+  let content;
+  try {
+    content = await readFile(usagePath(context), 'utf8');
+  } catch (error) {
+    if (error?.code === 'ENOENT') return [];
+    throw error;
+  }
+  return content
+    .split('\n')
+    .filter(Boolean)
+    .flatMap((line) => {
+      try {
+        const entry = JSON.parse(line);
+        return entry && typeof entry === 'object' ? [entry] : [];
+      } catch {
+        return [];
+      }
+    });
+};
+
+export const summarizeRepositoryUsage = async (context, options = {}) => {
+  const entries = await readUsageEntries(context);
+  const totals = emptyUsageTotals();
+  const byCommand = new Map();
+  const repeatedPaths = new Map();
+  for (const entry of entries) {
+    totals.recordedEntries += 1;
+    totals.commands += 1;
+    for (const key of usageNumberKeys) totals[key] += Number(entry[key] ?? 0);
+    if (entry.cacheHit) totals.cacheHits += 1;
+    const command = String(entry.command ?? 'unknown');
+    const commandTotals = byCommand.get(command) ?? { command, count: 0, responseTokens: 0 };
+    commandTotals.count += 1;
+    commandTotals.responseTokens += Number(entry.responseTokens ?? 0);
+    byCommand.set(command, commandTotals);
+    for (const path of entry.selectedPaths ?? []) {
+      const current = repeatedPaths.get(path) ?? { path, reads: 0 };
+      current.reads += 1;
+      repeatedPaths.set(path, current);
+    }
+  }
+  const limit = Math.max(1, Number(options.limit ?? 20));
+  return {
+    schemaVersion: 1,
+    source: { artifactPath: context.config.usage.artifactPath },
+    privacy: { promptContentIncluded: false, sourceContentIncluded: false },
+    totals,
+    byCommand: [...byCommand.values()].sort((a, b) => b.responseTokens - a.responseTokens),
+    repeatedPaths: [...repeatedPaths.values()]
+      .sort((a, b) => b.reads - a.reads || a.path.localeCompare(b.path))
+      .slice(0, limit),
+  };
+};

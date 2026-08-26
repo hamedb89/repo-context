@@ -12,7 +12,7 @@ import { runEvaluationSuite } from './evaluation-suite.js';
 import { runFalsificationSuite } from './falsification-suite.js';
 import { loadRepoContext } from './config.js';
 import { RepoContextError } from './errors.js';
-import { jsonWithTokenEstimate } from './output.js';
+import { countReferenceTokens, jsonWithTokenEstimate } from './output.js';
 import { createContextPack } from './context-pack.js';
 import { clearSemanticContextCache } from './semantic-context.js';
 import {
@@ -20,7 +20,11 @@ import {
   clearCalibrationCache,
   recordCalibrationFeedback,
 } from './calibration.js';
-import { measureRepositorySavings, recordRepositorySavings } from './usage.js';
+import {
+  measureRepositorySavings,
+  recordRepositorySavings,
+  summarizeRepositoryUsage,
+} from './usage.js';
 import { analyzeCodexTokenUsage, formatCodexTokenUsage } from './codex-usage.js';
 import { codexGuardThresholds, formatCodexGuard, readCurrentCodexGuard } from './codex-guard.js';
 import {
@@ -37,6 +41,11 @@ import { inspectRepoMap, inspectRepoMapDomain } from './repo-map.js';
 import { compileRepoMap, validateContextTraces } from './context-trace.js';
 import { listDiagnostics, recordDiagnostics, summarizeDiagnostics } from './diagnostics.js';
 import { createReleaseChangeset } from './release.js';
+import { auditKnowledge, queryKnowledge } from './knowledge/knowledge.js';
+import { auditRepositoryTokenCosts } from './token-audit.js';
+import { createWorktreeHandoff, inspectWorktree } from './worktree.js';
+import { runAffectedVerification } from './verification.js';
+import { parseCliArgs } from './cli-args.js';
 
 const valueAfter = (args, name) => {
   const index = args.indexOf(name);
@@ -146,7 +155,14 @@ Usage:
   repo-context map check [--record-diagnostics] [--json]
   repo-context map etch [--json]
   repo-context repo map etch [--json]
-  repo-context release <patch|minor|major> [--json]
+  repo-context audit [--knowledge <path>] [--record-diagnostics] [--json]
+  repo-context audit tokens [--limit <count>] [--json]
+  repo-context query <expression> [--knowledge <path>] [--json]
+  repo-context usage summarize [--limit <count>] [--json]
+  repo-context worktree inspect [--base <ref>] [--json]
+  repo-context worktree preflight [--base <ref>] [--json]
+  repo-context worktree handoff [--task <name>] [--scope <path>] [--base <ref>] [--json]
+  repo-context verify [--changed] [--plan] [--fail-fast] [--json]
   repo-context release <patch|minor|major> [--json]
   repo-context bench [--runs <count>] [--warmup <count>] [--record-baseline]
   repo-context bench ab <query> [--profile <name>] [--budget <tokens>] [--window <lines>] [--limit <count>] [--baseline-files <count>] [--expect <path>] [--allow-dirty] [--json]
@@ -171,37 +187,25 @@ export const runCli = async (
   io = { stdout: process.stdout, stderr: process.stderr },
   runtime = {},
 ) => {
+  let parsedArgs;
   try {
     if (args.length === 0 || args.includes('--help') || args.includes('-h')) {
       io.stdout.write(help);
       return 0;
     }
+    parsedArgs = parseCliArgs(args);
+    const { commandArgs, globalOptions } = parsedArgs;
     const runnerCwd = runtime.cwd ?? process.cwd();
-    const rootDirectory = resolve(valueAfter(args, '--root') ?? runnerCwd);
+    const rootDirectory = resolve(globalOptions.root ?? runnerCwd);
     const context = await loadRepoContext(rootDirectory, {
-      configPath: valueAfter(args, '--config'),
+      configPath: globalOptions.config,
     });
-    const mcp = args.includes('--mcp');
-    const json = mcp || args.includes('--json');
-    const summary = args.includes('--summary');
+    const mcp = Boolean(globalOptions.mcp);
+    const json = globalOptions.json;
+    const summary = Boolean(globalOptions.summary);
     const environment = runtime.environment ?? process.env;
-    const measureSavings = args.includes('--measure-savings') || args.includes('--record-usage');
-    const recordUsage = args.includes('--record-usage');
-    const commandArgs = args.filter((value, index) => {
-      const previous = args[index - 1];
-      return (
-        value !== '--json' &&
-        value !== '--mcp' &&
-        value !== '--summary' &&
-        value !== '--measure-savings' &&
-        value !== '--record-usage' &&
-        value !== '--no-input' &&
-        value !== '--root' &&
-        value !== '--config' &&
-        previous !== '--root' &&
-        previous !== '--config'
-      );
-    });
+    const measureSavings = Boolean(globalOptions.measureSavings || globalOptions.recordUsage);
+    const recordUsage = Boolean(globalOptions.recordUsage);
     let command;
     let data;
     let text;
@@ -251,6 +255,31 @@ export const runCli = async (
       data = summary ? compactDiscoveryResult(result) : result;
       text = formatDiscoveryResult(result);
       estimate = true;
+    } else if (commandArgs[0] === 'audit') {
+      command = commandArgs[1] === 'tokens' ? 'audit tokens' : 'audit';
+      data =
+        command === 'audit tokens'
+          ? await auditRepositoryTokenCosts(context, {
+              limit: positiveInteger(valueAfter(commandArgs, '--limit'), '--limit', 30),
+            })
+          : await auditKnowledge(context, globalOptions.knowledge);
+      if (command === 'audit tokens') {
+        text = `Token audit: ${data.totals.estimatedTokens} estimated repository token(s) across ${data.totals.files} file(s).`;
+      }
+      if (commandArgs.includes('--record-diagnostics') && (data.issues?.length ?? 0) > 0) {
+        data.diagnostics = await recordDiagnostics(context, command, data.issues);
+      }
+      if (command === 'audit') {
+        text = `${data.status.toUpperCase()}: ${data.issues.length} knowledge issue(s).`;
+        if (data.issues.length > 0) exitCode = 2;
+      }
+    } else if (commandArgs[0] === 'query') {
+      command = 'query';
+      if (!commandArgs[1]) {
+        throw new RepoContextError('query requires an expression.', { code: 'ARGUMENT_REQUIRED' });
+      }
+      data = await queryKnowledge(context, commandArgs[1], globalOptions.knowledge);
+      text = `${data.values.length} result(s).`;
     } else if (commandArgs[0] === 'search') {
       const query = commandArgs[1];
       if (!query) {
@@ -369,6 +398,44 @@ export const runCli = async (
         data.status === 'recorded'
           ? `Recorded ${data.usefulFiles} useful file(s) for local recalibration.`
           : 'Equivalent local feedback was already recorded.';
+    } else if (commandArgs[0] === 'usage' && commandArgs[1] === 'summarize') {
+      command = 'usage summarize';
+      data = await summarizeRepositoryUsage(context, {
+        limit: positiveInteger(valueAfter(commandArgs, '--limit'), '--limit', 20),
+      });
+      text = `Summarized ${data.totals.recordedEntries} local usage record(s).`;
+    } else if (commandArgs[0] === 'worktree' && ['inspect', 'preflight'].includes(commandArgs[1])) {
+      command = commandArgs[1] === 'preflight' ? 'worktree preflight' : 'worktree inspect';
+      data = await inspectWorktree(context, { base: valueAfter(commandArgs, '--base') });
+      if (commandArgs[1] === 'preflight') {
+        data = {
+          worktree: data,
+          impact: await impactRepository(context, { changed: true, limit: 80 }),
+        };
+      }
+      text =
+        commandArgs[1] === 'preflight'
+          ? `${data.worktree.counts.total} changed path(s); impact analysis ready.`
+          : (data.summary ?? `${data.counts.total} changed path(s).`);
+    } else if (commandArgs[0] === 'worktree' && commandArgs[1] === 'handoff') {
+      command = 'worktree handoff';
+      data = await createWorktreeHandoff(context, {
+        base: valueAfter(commandArgs, '--base'),
+        task: valueAfter(commandArgs, '--task'),
+        scope: valueAfter(commandArgs, '--scope'),
+      });
+      text = data.summary;
+    } else if (commandArgs[0] === 'verify') {
+      command = 'verify';
+      data = await runAffectedVerification(context, {
+        changed: true,
+        planOnly: commandArgs.includes('--plan'),
+        failFast: commandArgs.includes('--fail-fast'),
+      });
+      text = data.executed
+        ? `Verification ${data.status}: ${data.results.length} command(s).`
+        : `Verification plan: ${data.commands.length} command(s).`;
+      if (data.status === 'failed') exitCode = 2;
     } else if (commandArgs[0] === 'inspect' && commandArgs[1] === 'file') {
       if (!commandArgs[2]) {
         throw new RepoContextError('inspect file requires a path.', {
@@ -468,7 +535,10 @@ export const runCli = async (
       data = await inspectRepoMap(context);
       const traces = await validateContextTraces(context);
       data.context = { files: traces.files.length, issues: traces.issues };
-      if (!traces.ok) ((data.ok = false), data.issues.push(...traces.issues));
+      if (!traces.ok) {
+        data.ok = false;
+        data.issues.push(...traces.issues);
+      }
       if (commandArgs.includes('--record-diagnostics')) {
         data.diagnostics = await recordDiagnostics(context, command, data.issues);
       }
@@ -604,6 +674,13 @@ export const runCli = async (
           const artifactPath = await recordRepositorySavings(context, {
             command,
             source: data.source ?? null,
+            requestTokens: countReferenceTokens(commandArgs.join(' ')),
+            responseTokens: countReferenceTokens(JSON.stringify(envelope)),
+            referenceTokens: data.budget?.referenceTokens ?? 0,
+            selectedFiles: data.snippets?.length ?? 0,
+            discoveredFiles: data.coverage?.matchedFiles ?? 0,
+            selectedPaths: data.snippets?.map(({ path }) => path) ?? [],
+            cacheHit: Boolean(data.cacheHit),
             savingsEstimate: envelope.savingsEstimate,
           });
           envelope.savingsEstimate.artifactPath = artifactPath;
@@ -646,7 +723,7 @@ export const runCli = async (
           },
         },
         null,
-        args.includes('--mcp') ? undefined : 2,
+        (parsedArgs?.globalOptions.mcp ?? args.includes('--mcp')) ? undefined : 2,
       )}\n`,
     );
     return 1;

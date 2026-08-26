@@ -1,3 +1,15 @@
+export type RepoRelativePath = string & { readonly __repoRelativePath: unique symbol };
+export type AbsolutePath = string & { readonly __absolutePath: unique symbol };
+export type ShellCommand = string & { readonly __shellCommand: unique symbol };
+export type Identifier = string & { readonly __identifier: unique symbol };
+export type Fingerprint = string & { readonly __fingerprint: unique symbol };
+
+export function repoRelativePath(value: string, name?: string): RepoRelativePath;
+export function absolutePath(value: string, name?: string): AbsolutePath;
+export function shellCommand(value: string, name?: string): ShellCommand;
+export function identifier(value: string, name?: string): Identifier;
+export function fingerprint(value: string, name?: string): Fingerprint;
+
 export type RepoContextConfig = {
   schemaVersion: 1;
   mapPath: string;
@@ -112,6 +124,37 @@ export type RepoMap = {
   workspaces: RepoWorkspace[];
   concepts?: RepoConcept[];
 };
+export type KnowledgeFeature = {
+  id: string;
+  includes: string[];
+  dependsOn: string[];
+  verifiedBy: string[];
+};
+export type KnowledgeParseResult = {
+  features: KnowledgeFeature[];
+  diagnostics: Array<{
+    code: string;
+    severity: 'error';
+    message: string;
+    from: number;
+    to: number;
+    line: number;
+  }>;
+};
+export type KnowledgeAudit = {
+  path: string;
+  status: 'empty' | 'verified' | 'stale';
+  confidence: 'advisory' | 'verified' | 'stale';
+  features: Array<{
+    id: string;
+    includes: Array<{ reference: string; workspace: string | null; exists: boolean }>;
+    dependsOn: string[];
+    verifiedBy: Array<{ path: string; exists: boolean }>;
+    confidence: 'verified' | 'stale';
+    issues: RepoMapIssue[];
+  }>;
+  issues: RepoMapIssue[];
+};
 export type RepoMapIssue = { code: string; message: string; path?: string };
 export type WorkspaceBoundary = {
   path: string;
@@ -220,6 +263,20 @@ export function inspectRepoMapDomain(
   domainId: string,
 ): Promise<RepoMapDomainInspection>;
 export function inspectRepoMap(context: RepoContext): Promise<RepoMapInspection>;
+export function parseKnowledge(source: string): KnowledgeParseResult;
+export function loadKnowledge(
+  context: RepoContext,
+  configuredPath?: string,
+): Promise<KnowledgeParseResult & { path: string }>;
+export function auditKnowledge(
+  context: RepoContext,
+  configuredPath?: string,
+): Promise<KnowledgeAudit>;
+export function queryKnowledge(
+  context: RepoContext,
+  expression: string,
+  configuredPath?: string,
+): Promise<{ expression: string; feature: string; projection: string; values: string[] }>;
 export function repositorySourceState(context: RepoContext): Promise<any>;
 export function orientRepository(context: RepoContext): Promise<any>;
 export function agentInstructions(context: RepoContext): Promise<any>;
@@ -284,6 +341,86 @@ export function measureRepositorySavings(
   receipt: unknown,
 ): Promise<RepositorySavingsEstimate>;
 export function recordRepositorySavings(context: RepoContext, entry: unknown): Promise<string>;
+export type RepositoryUsageSummary = {
+  schemaVersion: 1;
+  source: { artifactPath: string };
+  privacy: { promptContentIncluded: false; sourceContentIncluded: false };
+  totals: {
+    requestTokens: number;
+    responseTokens: number;
+    referenceTokens: number;
+    selectedFiles: number;
+    discoveredFiles: number;
+    commands: number;
+    recordedEntries: number;
+    cacheHits: number;
+  };
+  byCommand: Array<{ command: string; count: number; responseTokens: number }>;
+  repeatedPaths: Array<{ path: string; reads: number }>;
+};
+export function summarizeRepositoryUsage(
+  context: RepoContext,
+  options?: { limit?: number },
+): Promise<RepositoryUsageSummary>;
+export type RepositoryTokenAudit = {
+  schemaVersion: 1;
+  source: { commit: string | null; dirty: boolean };
+  totals: { files: number; bytes: number; estimatedTokens: number };
+  categoryCounts: Record<'generated' | 'lockfile' | 'source' | 'docs' | 'other', number>;
+  rankedFiles: Array<{ path: string; bytes: number; estimatedTokens: number }>;
+};
+export function auditRepositoryTokenCosts(
+  context: RepoContext,
+  options?: { limit?: number; includePaths?: string[] },
+): Promise<RepositoryTokenAudit>;
+export type WorktreeInspection = {
+  schemaVersion: 1;
+  source: 'git';
+  branch: string | null;
+  base: string | null;
+  head: string | null;
+  dirtyFiles: { tracked: string[]; untracked: string[] };
+  counts: { tracked: number; untracked: number; total: number };
+  changedPaths: string[];
+};
+export function inspectWorktree(
+  context: RepoContext,
+  options?: { base?: string },
+): Promise<WorktreeInspection>;
+export function createWorktreeHandoff(
+  context: RepoContext,
+  options?: { base?: string; task?: string; scope?: string },
+): Promise<{
+  schemaVersion: 1;
+  source: 'git';
+  branch: string | null;
+  base: string | null;
+  head: string | null;
+  changedPaths: string[];
+  summary: string;
+  task?: string;
+  scope?: string;
+}>;
+export function planAffectedVerification(
+  context: RepoContext,
+  options?: {
+    changed?: boolean;
+    domainId?: string;
+    files?: string[];
+    limit?: number;
+  },
+): Promise<any>;
+export function runAffectedVerification(
+  context: RepoContext,
+  options?: {
+    changed?: boolean;
+    domainId?: string;
+    files?: string[];
+    limit?: number;
+    planOnly?: boolean;
+    failFast?: boolean;
+  },
+): Promise<any>;
 export type CodexTokenStats = {
   inputTokens: number;
   cachedInputTokens: number;

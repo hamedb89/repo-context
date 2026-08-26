@@ -1,0 +1,16 @@
+@top File { Statement* }
+
+@skip { whitespace }
+
+@tokens {
+  whitespace { std.whitespace }
+  Atom { $[A-Za-z0-9_@./-]+ }
+}
+
+Statement { Feature }
+
+Feature { "feature" Atom "{" FeatureBody* "}" }
+FeatureBody { Includes | DependsOn | VerifiedBy }
+Includes { "includes" Atom }
+DependsOn { "dependsOn" Atom }
+VerifiedBy { "verifiedBy" Atom }

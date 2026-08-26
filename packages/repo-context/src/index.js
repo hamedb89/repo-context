@@ -55,9 +55,26 @@ export {
   repoMapDomainSuggestions,
   workspaceGraph,
 } from './repo-map.js';
-export { measureRepositorySavings, recordRepositorySavings } from './usage.js';
+export {
+  measureRepositorySavings,
+  recordRepositorySavings,
+  summarizeRepositoryUsage,
+} from './usage.js';
+export { auditRepositoryTokenCosts } from './token-audit.js';
+export { createWorktreeHandoff, inspectWorktree } from './worktree.js';
+export { planAffectedVerification, runAffectedVerification } from './verification.js';
 export { analyzeCodexTokenUsage, formatCodexTokenUsage } from './codex-usage.js';
 export { codexGuardThresholds, formatCodexGuard, readCurrentCodexGuard } from './codex-guard.js';
 export { compileRepoMap, harvestContextTraces, validateContextTraces } from './context-trace.js';
 export { listDiagnostics, recordDiagnostics, summarizeDiagnostics } from './diagnostics.js';
 export { createReleaseChangeset } from './release.js';
+export { auditKnowledge, queryKnowledge } from './knowledge/knowledge.js';
+export { loadKnowledge, parseKnowledge } from './knowledge/index.js';
+export {
+  absolutePath,
+  fingerprint,
+  identifier,
+  isWithinRepository,
+  repoRelativePath,
+  shellCommand,
+} from './primitives.js';

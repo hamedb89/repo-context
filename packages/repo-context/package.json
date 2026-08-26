@@ -32,8 +32,15 @@
   "publishConfig": {
     "access": "public"
   },
+  "scripts": {
+    "generate:knowledge-parser": "lezer-generator src/knowledge/knowledge.grammar -o src/knowledge/parser.js"
+  },
   "dependencies": {
-    "@dqbd/tiktoken": "^1.0.22"
+    "@dqbd/tiktoken": "^1.0.22",
+    "@lezer/lr": "^1.4.10"
+  },
+  "devDependencies": {
+    "@lezer/generator": "^1.8.0"
   },
   "engines": {
     "node": ">=20"

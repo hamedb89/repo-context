@@ -1,29 +1,28 @@
-import { spawnSync } from 'node:child_process';
 import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, relative, resolve } from 'node:path';
 
+import { createCommandRunner } from './command-runner.js';
 import { RepoContextError } from './errors.js';
 import { estimateTextTokens, tokenEstimator } from './output.js';
 import { repositorySourceState } from './repo-discovery.js';
 
-const run = (context, command, args) => {
-  const result = spawnSync(command, args, {
-    cwd: context.rootDirectory,
-    encoding: 'utf8',
-    maxBuffer: 30 * 1024 * 1024,
-  });
-  if (result.error) throw result.error;
-  if (result.status !== 0) {
-    throw new RepoContextError(
-      result.stderr.trim() || `${command} exited with status ${result.status}.`,
-      { code: 'BENCHMARK_COMMAND_FAILED', data: { command, args } },
-    );
+const shellQuote = (value) => `'${String(value).replaceAll("'", "'\"'\"'")}'`;
+
+const run = async (runner, command, args = []) => {
+  try {
+    const result = await runner([command, ...args].map(shellQuote).join(' '));
+    return result.stdout;
+  } catch (error) {
+    if (typeof error?.code === 'string' && !error?.stderr) throw error;
+    throw new RepoContextError(error?.stderr?.trim() || error?.message || `${command} failed.`, {
+      code: 'BENCHMARK_COMMAND_FAILED',
+      data: { command, args },
+    });
   }
-  return result.stdout;
 };
 
-const metrics = (context, command) => {
-  const output = run(context, '/bin/sh', ['-lc', command]);
+const metrics = async (runner, command) => {
+  const output = await run(runner, '/bin/sh', ['-lc', command]);
   const bytes = Buffer.byteLength(output);
   return {
     bytes,
@@ -45,11 +44,19 @@ export const benchmarkRepositoryQueries = async (context, options = {}) => {
     context.rootDirectory,
     context.config.benchmark.artifactDirectory,
   );
+  const runner =
+    options.commandRunner ??
+    createCommandRunner({
+      cwd: context.rootDirectory,
+      maxBuffer: 30 * 1024 * 1024,
+      stdoutLimit: 30 * 1024 * 1024,
+      stderrLimit: 30 * 1024 * 1024,
+    });
   await mkdir(artifactDirectory, { recursive: true });
   const recordedScenarios = [];
   for (const scenario of scenarios) {
     const exportPath = resolve(artifactDirectory, `${scenario.id}.hyperfine.json`);
-    run(context, 'hyperfine', [
+    await run(runner, 'hyperfine', [
       '--warmup',
       String(warmup),
       '--runs',
@@ -60,8 +67,8 @@ export const benchmarkRepositoryQueries = async (context, options = {}) => {
       scenario.browse,
     ]);
     const results = JSON.parse(await readFile(exportPath, 'utf8')).results;
-    const query = { ...results[0], ...metrics(context, scenario.query) };
-    const browse = { ...results[1], ...metrics(context, scenario.browse) };
+    const query = { ...results[0], ...(await metrics(runner, scenario.query)) };
+    const browse = { ...results[1], ...(await metrics(runner, scenario.browse)) };
     recordedScenarios.push({
       id: scenario.id,
       commands: { query: scenario.query, browse: scenario.browse },
@@ -115,7 +122,7 @@ export const benchmarkRepositoryQueries = async (context, options = {}) => {
       platform: process.platform,
       architecture: process.arch,
       node: process.version,
-      hyperfine: run(context, 'hyperfine', ['--version']).trim(),
+      hyperfine: (await run(runner, 'hyperfine', ['--version'])).trim(),
     },
     settings: { runs, warmup },
     tokenEstimator: {

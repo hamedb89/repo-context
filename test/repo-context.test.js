@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { test } from 'node:test';
+import { promisify } from 'node:util';
 
 import {
   benchmarkContextPack,
@@ -14,6 +16,9 @@ import {
   createSemanticContext,
   generateCalibrationCorpus,
   agentInstructions,
+  auditKnowledge,
+  auditRepositoryTokenCosts,
+  createWorktreeHandoff,
   impactRepository,
   inspectRepositoryFile,
   inspectRepoMapDomain,
@@ -28,7 +33,11 @@ import {
   runEvaluationSuite,
   runFalsificationSuite,
   readCalibration,
+  parseKnowledge,
+  queryKnowledge,
   searchRepository,
+  inspectWorktree,
+  summarizeRepositoryUsage,
   whereRepositoryConcept,
 } from '../packages/repo-context/src/index.js';
 import { runCli } from '../packages/repo-context/src/cli.js';
@@ -37,6 +46,8 @@ const writeJson = async (path, value) => {
   await mkdir(resolve(path, '..'), { recursive: true });
   await writeFile(path, `${JSON.stringify(value, null, 2)}\n`);
 };
+
+const execFileAsync = promisify(execFile);
 
 const fixture = async () => {
   const root = await mkdtemp(resolve(tmpdir(), 'repo-context-'));
@@ -167,6 +178,41 @@ test('resolves concepts and emits compact receipts', async (t) => {
   assert.deepEqual(compactDiscoveryResult(result).nextActions, [
     'repo-context map inspect api --json',
   ]);
+});
+
+test('parses and audits the repository knowledge DSL', async (t) => {
+  const root = await fixture();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const source = [
+    'feature contracts {',
+    '  includes packages/contracts',
+    '}',
+    'feature api {',
+    '  includes packages/api',
+    '  dependsOn contracts',
+    '  verifiedBy packages/api/src/auth.test.ts',
+    '}',
+  ].join('\n');
+  await writeFile(resolve(root, 'knowledge.dsl'), source);
+  assert.deepEqual(parseKnowledge(source).features[1], {
+    id: 'api',
+    includes: ['packages/api'],
+    dependsOn: ['contracts'],
+    verifiedBy: ['packages/api/src/auth.test.ts'],
+  });
+  const context = await loadRepoContext(root);
+  const audit = await auditKnowledge(context, 'knowledge.dsl');
+  assert.equal(audit.status, 'verified');
+  assert.deepEqual(
+    (await queryKnowledge(context, 'feature("api") -> packages', 'knowledge.dsl')).values,
+    ['packages/api'],
+  );
+});
+
+test('returns source-ranged diagnostics for malformed knowledge DSL', () => {
+  const result = parseKnowledge('feature broken { includes }');
+  assert.equal(result.diagnostics[0]?.code, 'DSL001');
+  assert.equal(result.diagnostics[0]?.line, 1);
 });
 
 test('keeps agent instructions as an orient compatibility alias', async (t) => {
@@ -864,4 +910,91 @@ test('returns validation exit code for an invalid repository map', async (t) => 
   });
   assert.equal(exitCode, 2);
   assert.match(output.join(''), /"ok": false/);
+});
+
+test('summarizes privacy-safe token usage and repository file costs', async (t) => {
+  const root = await fixture();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const context = await loadRepoContext(root);
+  const usagePath = resolve(root, context.config.usage.artifactPath);
+  await mkdir(resolve(usagePath, '..'), { recursive: true });
+  await writeFile(
+    usagePath,
+    `${JSON.stringify({
+      command: 'context',
+      requestTokens: 4,
+      responseTokens: 30,
+      referenceTokens: 20,
+      selectedFiles: 2,
+      discoveredFiles: 4,
+      selectedPaths: ['packages/api/src/app.ts'],
+      cacheHit: true,
+    })}\n`,
+  );
+  const usage = await summarizeRepositoryUsage(context);
+  assert.equal(usage.totals.responseTokens, 30);
+  assert.equal(usage.totals.cacheHits, 1);
+  assert.deepEqual(usage.repeatedPaths, [{ path: 'packages/api/src/app.ts', reads: 1 }]);
+  assert.equal(usage.privacy.promptContentIncluded, false);
+
+  const costs = await auditRepositoryTokenCosts(context, { limit: 2 });
+  assert.ok(costs.totals.files > 0);
+  assert.ok(costs.rankedFiles.length <= 2);
+  assert.equal(JSON.stringify(costs).includes('fixture-secret'), false);
+});
+
+test('inspects and hands off dirty Git worktrees without source contents', async (t) => {
+  const root = await fixture();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await execFileAsync('git', ['init', '-q'], { cwd: root });
+  await execFileAsync('git', ['config', 'user.email', 'test@example.com'], { cwd: root });
+  await execFileAsync('git', ['config', 'user.name', 'Repo Context Test'], { cwd: root });
+  await execFileAsync('git', ['add', '.'], { cwd: root });
+  await execFileAsync('git', ['commit', '-qm', 'fixture'], { cwd: root });
+  await writeFile(resolve(root, 'packages/api/src/app.ts'), '// changed\n');
+  await writeFile(resolve(root, 'scratch.txt'), 'private scratch\n');
+  const context = await loadRepoContext(root);
+  const inspection = await inspectWorktree(context);
+  assert.equal(inspection.counts.tracked, 1);
+  assert.equal(inspection.counts.untracked, 1);
+  assert.deepEqual(inspection.changedPaths, ['packages/api/src/app.ts', 'scratch.txt']);
+  const handoff = await createWorktreeHandoff(context, {
+    task: 'fixture-task',
+    scope: 'packages/api',
+  });
+  assert.equal(handoff.task, 'fixture-task');
+  assert.equal(handoff.scope, 'packages/api');
+  assert.equal(JSON.stringify(handoff).includes('private scratch'), false);
+
+  const output = [];
+  const exitCode = await runCli(['--root', root, 'worktree', 'inspect', '--json'], {
+    stdout: { write: (value) => output.push(value) },
+    stderr: { write: (value) => output.push(value) },
+  });
+  assert.equal(exitCode, 0);
+  assert.equal(JSON.parse(output.join('')).data.counts.total, 2);
+
+  const preflightOutput = [];
+  const preflightExitCode = await runCli(['--root', root, 'worktree', 'preflight', '--json'], {
+    stdout: { write: (value) => preflightOutput.push(value) },
+    stderr: { write: (value) => preflightOutput.push(value) },
+  });
+  assert.equal(preflightExitCode, 0);
+  const preflight = JSON.parse(preflightOutput.join(''));
+  assert.equal(preflight.command, 'worktree preflight');
+  assert.equal(preflight.data.worktree.counts.total, 2);
+});
+
+test('plans affected verification without executing configured commands', async (t) => {
+  const root = await fixture();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const output = [];
+  const exitCode = await runCli(['--root', root, 'verify', '--plan', '--json'], {
+    stdout: { write: (value) => output.push(value) },
+    stderr: { write: (value) => output.push(value) },
+  });
+  assert.equal(exitCode, 0);
+  const result = JSON.parse(output.join('')).data;
+  assert.equal(result.executed, false);
+  assert.deepEqual(result.commands, ['pnpm test']);
 });
