@@ -37,37 +37,42 @@ const readTrace = async (context, path) => {
 const candidatePaths = async (context, boundaries) => {
   const paths = new Set();
   const traceName = context.config.context.traceName;
-  const rootTrace = resolve(context.rootDirectory, traceName);
-  try {
-    await readFile(rootTrace);
-    paths.add(traceName);
-  } catch {}
-  for (const boundary of boundaries) {
-    const path = `${boundary.path}/${traceName}`;
-    try {
-      await readFile(resolve(context.rootDirectory, path));
-      paths.add(path);
-    } catch {}
-  }
-  // Nested traces are useful for feature directories inside a fat app.
-  for (const root of context.config.workspace.roots) {
-    const absolute = resolve(context.rootDirectory, root);
-    const walk = async (directory) => {
-      let entries;
+  const directPaths = [traceName, ...boundaries.map((boundary) => `${boundary.path}/${traceName}`)];
+  const readablePaths = await Promise.all(
+    [...new Set(directPaths)].map(async (path) => {
       try {
-        entries = await readdir(directory, { withFileTypes: true });
+        await readFile(resolve(context.rootDirectory, path));
+        return path;
       } catch {
-        return;
+        return null;
       }
-      for (const entry of entries) {
-        if (entry.name === 'node_modules' || entry.name === '.git' || entry.name === '.f') continue;
-        const path = resolve(directory, entry.name);
-        if (entry.isDirectory()) await walk(path);
-        else if (entry.name === traceName) paths.add(relative(context.rootDirectory, path));
-      }
-    };
-    await walk(absolute);
-  }
+    }),
+  );
+  readablePaths.filter(Boolean).forEach((path) => paths.add(path));
+  // Nested traces are useful for feature directories inside a fat app.
+  await Promise.all(
+    context.config.workspace.roots.map(async (root) => {
+      const absolute = resolve(context.rootDirectory, root);
+      const walk = async (directory) => {
+        let entries;
+        try {
+          entries = await readdir(directory, { withFileTypes: true });
+        } catch {
+          return;
+        }
+        await Promise.all(
+          entries.map(async (entry) => {
+            if (entry.name === 'node_modules' || entry.name === '.git' || entry.name === '.f')
+              return;
+            const path = resolve(directory, entry.name);
+            if (entry.isDirectory()) await walk(path);
+            else if (entry.name === traceName) paths.add(relative(context.rootDirectory, path));
+          }),
+        );
+      };
+      await walk(absolute);
+    }),
+  );
   return [...paths].sort();
 };
 
@@ -80,10 +85,10 @@ export const harvestContextTraces = async (context) => {
   return { files: traces, boundaries };
 };
 
-export const validateContextTraces = async (context, harvested = null) => {
-  const map = await readRepoMap(context);
+export const validateContextTraces = async (context, harvested = null, map = null) => {
+  const resolvedMap = map ?? (await readRepoMap(context));
   const result = harvested ?? (await harvestContextTraces(context));
-  const domains = new Set(map.domains.map(({ id }) => id));
+  const domains = new Set(resolvedMap.domains.map(({ id }) => id));
   const boundaryByPath = new Map(result.boundaries.map(({ path }) => [path, path]));
   const issues = [];
   for (const { path, trace } of result.files) {
@@ -166,14 +171,14 @@ export const validateContextTraces = async (context, harvested = null) => {
 };
 
 export const compileRepoMap = async (context) => {
-  const validation = await validateContextTraces(context);
+  const map = await readRepoMap(context);
+  const validation = await validateContextTraces(context, null, map);
   if (!validation.ok) {
     throw new RepoContextError('Context traces failed validation.', {
       code: 'CONTEXT_VALIDATION_FAILED',
       data: { issues: validation.issues },
     });
   }
-  const map = await readRepoMap(context);
   const traces = validation.files.map(({ path, trace }) => ({
     path,
     domain: trace.domain ?? null,

@@ -144,39 +144,50 @@ const inferredPackagePrefixes = (packageNames) => {
 };
 
 export const discoverWorkspaceBoundaries = async (context) => {
-  const candidates = [];
-  for (const root of context.config.workspace.roots) {
-    let entries = [];
-    try {
-      entries = await readdir(resolve(context.rootDirectory, root), {
-        withFileTypes: true,
-      });
-    } catch {
-      continue;
-    }
-    for (const entry of entries) {
-      if (!entry.isDirectory()) continue;
-      const boundaryPath = `${root}/${entry.name}`;
+  const candidatesByRoot = await Promise.all(
+    context.config.workspace.roots.map(async (root) => {
+      const candidates = [];
+      let entries = [];
       try {
-        const packageJson = JSON.parse(
-          await readFile(resolve(context.rootDirectory, boundaryPath, 'package.json'), 'utf8'),
-        );
-        candidates.push({
-          path: boundaryPath,
-          manifest: 'package.json',
-          packageName: packageJson.name,
-          dependencyNames: Object.keys({
-            ...packageJson.dependencies,
-            ...packageJson.devDependencies,
-            ...packageJson.optionalDependencies,
-            ...packageJson.peerDependencies,
-          }),
+        entries = await readdir(resolve(context.rootDirectory, root), {
+          withFileTypes: true,
         });
       } catch {
-        // Directories without package manifests are not workspace boundaries.
+        return candidates;
       }
-    }
-  }
+      const manifests = await Promise.all(
+        entries
+          .filter((entry) => entry.isDirectory())
+          .map(async (entry) => {
+            const boundaryPath = `${root}/${entry.name}`;
+            try {
+              const packageJson = JSON.parse(
+                await readFile(
+                  resolve(context.rootDirectory, boundaryPath, 'package.json'),
+                  'utf8',
+                ),
+              );
+              return {
+                path: boundaryPath,
+                manifest: 'package.json',
+                packageName: packageJson.name,
+                dependencyNames: Object.keys({
+                  ...packageJson.dependencies,
+                  ...packageJson.devDependencies,
+                  ...packageJson.optionalDependencies,
+                  ...packageJson.peerDependencies,
+                }),
+              };
+            } catch {
+              // Directories without package manifests are not workspace boundaries.
+              return null;
+            }
+          }),
+      );
+      return manifests.filter(Boolean);
+    }),
+  );
+  const candidates = candidatesByRoot.flat();
 
   const packageNames = candidates.map(({ packageName }) => packageName).filter(Boolean);
   const prefixes =
@@ -193,15 +204,24 @@ export const discoverWorkspaceBoundaries = async (context) => {
     ),
   }));
 
-  for (const native of context.config.workspace.nativeBoundaries) {
-    if (boundaries.some(({ path }) => path === native.path)) continue;
-    try {
-      await readFile(resolve(context.rootDirectory, native.path, native.manifest));
-      boundaries.push({ path: native.path, manifest: native.manifest, native: true });
-    } catch {
-      // Optional native boundary is absent.
-    }
-  }
+  const nativeBoundaries = await Promise.all(
+    context.config.workspace.nativeBoundaries.map(async (native, index) => {
+      if (boundaries.some(({ path }) => path === native.path)) return null;
+      if (
+        context.config.workspace.nativeBoundaries.findIndex(({ path }) => path === native.path) !==
+        index
+      )
+        return null;
+      try {
+        await readFile(resolve(context.rootDirectory, native.path, native.manifest));
+        return { path: native.path, manifest: native.manifest, native: true };
+      } catch {
+        // Optional native boundary is absent.
+        return null;
+      }
+    }),
+  );
+  boundaries.push(...nativeBoundaries.filter(Boolean));
   return boundaries.sort((left, right) => left.path.localeCompare(right.path));
 };
 
