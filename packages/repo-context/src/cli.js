@@ -176,7 +176,8 @@ export const runCli = async (
       io.stdout.write(help);
       return 0;
     }
-    const rootDirectory = resolve(valueAfter(args, '--root') ?? process.cwd());
+    const runnerCwd = runtime.cwd ?? process.cwd();
+    const rootDirectory = resolve(valueAfter(args, '--root') ?? runnerCwd);
     const context = await loadRepoContext(rootDirectory, {
       configPath: valueAfter(args, '--config'),
     });

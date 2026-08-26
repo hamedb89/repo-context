@@ -236,6 +236,24 @@ test('compares declared domains with live workspace evidence', async (t) => {
   assert.doesNotMatch(inspectionType, /missingFromMap|staleInMap|declared: string/);
 });
 
+test('uses the runner cwd as the default repository root', async (t) => {
+  const root = await fixture();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const output = [];
+
+  const exitCode = await runCli(
+    ['map', 'inspect', 'api', '--json'],
+    {
+      stdout: { write: (value) => output.push(value) },
+      stderr: { write: (value) => output.push(value) },
+    },
+    { cwd: root },
+  );
+
+  assert.equal(exitCode, 0);
+  assert.equal(JSON.parse(output.join('')).data.domain.id, 'api');
+});
+
 test('token estimate describes the serialized compact JSON', () => {
   const serialized = jsonWithTokenEstimate({ ok: true, data: { paths: ['a'] } });
   const parsed = JSON.parse(serialized);
